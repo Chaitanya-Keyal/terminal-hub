@@ -15,7 +15,7 @@ const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/;  // as terminal-hub's: no l
 const APP = document.title;
 const STATUS = { working: 'Working', waiting: 'Needs you', done: 'Done' };
 
-/** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, starting?: boolean}} Session */
+/** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, cwd?: string, starting?: boolean}} Session */
 /** @typedef {{key: string, label: string, colour: string, icon?: string, state: 'ok' | 'locked' | 'unreachable' | 'pending', sessions: Session[]}} Place */
 /** @typedef {{key: string, label: string, icon?: string, editable?: boolean}} Category */
 /** @typedef {{p: Place, s: Session}} Item */
@@ -47,7 +47,7 @@ const S = {
   recent: store.get('recent', []),
   /** @type {Record<string, number>} target → when you last had it on screen (for "done" dots) */
   seen: store.get('seen', {}),
-  creating: /** @type {string | null} */ (null),  // place key whose new-session field is open
+  creating: /** @type {string | null} */ (null),  // the group (p:KEY or c:KEY) whose new-session field is open
   filter: '',
   ctrl: false,
   compose: false,               // phones: the typing box above the key bar is open
@@ -60,6 +60,10 @@ const views = new Map();
 /** @type {Map<string, string>} target → a command to type into it as it's created ("! command") */
 const runs = new Map();
 /** @type {HTMLFormElement | null} */ let createEl = null;
+// A new session's folder and category, from a category's "+" (terminal-hub --in, --into): kept
+// until its terminal first connects (starts), and until the list has it (startCats).
+/** @type {Map<string, {dir: string, category: string}>} */ const starts = new Map();
+/** @type {Map<string, string>} */ const startCats = new Map();
 /** @type {{close(): void} | null} */ let modal = null;
 /** @type {HTMLElement | null} */ let sheet = null, help = null, menu = null;
 /** @type {Element | {x: number, y: number} | null} */ let menuAnchor = null;  // what opened the menu
@@ -241,16 +245,18 @@ function placeItems() {
           categoryMenu(c, { x: e.clientX, y: e.clientY });
         },
       },
-        groupHead(g, items, h('span', { class: 'cat-mark' }, mark(c.icon) ?? icon('tag')),
-          c.editable ? iconBtn('ellipsis', `More for ${c.label}`, e => categoryMenu(c, e.currentTarget), 'group-more') : null),
+        groupHead(g, items, h('span', { class: 'cat-mark' }, mark(c.icon) ?? icon('tag')), [
+          c.editable ? iconBtn('ellipsis', `More for ${c.label}`, e => categoryMenu(c, e.currentTarget), 'group-more') : null,
+          categoryAdd(c, g.items)]),
+        !shut && S.creating === g.id && createEl,
         !shut && items.map(({ p, s }) => sessionRow(p, s, true))));
       continue;
     }
     out.push(h('section', { class: 'group place', style: `--c:${p.colour}` },
       groupHead(g, items, placeMark(p), placeTail(p)),
-      !shut && S.creating === p.key && createEl,
+      !shut && S.creating === g.id && createEl,
       !shut && items.map(({ s }) => sessionRow(p, s, false)),
-      !shut && p.state === 'ok' && !p.sessions.length && S.creating !== p.key && h('div', { class: 'note small' }, 'No sessions')));
+      !shut && p.state === 'ok' && !p.sessions.length && S.creating !== g.id && h('div', { class: 'note small' }, 'No sessions')));
   }
   if (!out.length) out.push(h('div', { class: 'note' }, `Nothing matches “${S.filter.trim()}”`));
   return out;
@@ -278,6 +284,25 @@ function placeTail(p) {
   }
   if (p.state === 'pending') return h('span', { class: 'chip quiet', title: 'Listing its sessions' }, spinner(), 'Checking');
   return iconBtn('plus', `New session on ${p.label}`, () => startCreate(p.key), 'add');
+}
+
+// A category's "+": when all its sessions are on one place (the usual case), a new session there,
+// in the category, starting in the deepest folder their shells are all in now.
+/** @param {Category} c @param {Item[]} items */
+function categoryAdd(c, items) {
+  const p = items[0]?.p;
+  if (!p || p.state !== 'ok' || items.some(it => it.p !== p)) return null;
+  return iconBtn('plus', `New session in ${c.label}, on ${p.label}`, () => startCreate(p.key, c, sharedFolder(items.map(it => it.s.cwd || it.s.path))), 'add');
+}
+
+// The deepest folder all PATHS are in, or '' when that's only / (the new session starts at home).
+/** @param {(string | undefined)[]} paths */
+function sharedFolder(paths) {
+  const parts = paths.filter(x => x?.startsWith('/')).map(x => /** @type {string} */ (x).split('/').filter(Boolean));
+  if (!parts.length) return '';
+  let n = 0;
+  while (n < parts[0].length && parts.every(q => q[n] === parts[0][n])) n++;
+  return n ? '/' + parts[0].slice(0, n).join('/') : '';
 }
 
 function toggleGroup(id) {
@@ -344,12 +369,16 @@ function suggest(p, base = 'shell') {
 const programOf = command => (command.split(/\s+/)[0].split('/').pop() ?? '')
   .replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+|-+$/g, '').slice(0, 26) || 'shell';
 
-function startCreate(key) {
+// The new-session field, in place KEY's group, or in category CAT's (the session goes in it,
+// starting in folder DIR).
+/** @param {string} key @param {Category | null} [cat] @param {string} [dir] */
+function startCreate(key, cat = null, dir = '') {
   const p = S.places?.find(x => x.key === key);
   if (!p) return;
   if (wide() && !S.sidebar) setSidebar(true);
-  if (S.collapsed.delete(`p:${key}`)) store.set('collapsed', [...S.collapsed]);
-  S.creating = key;
+  const id = cat ? `c:${cat.key}` : `p:${key}`;
+  if (S.collapsed.delete(id)) store.set('collapsed', [...S.collapsed]);
+  S.creating = id;
   const fallback = suggest(p);
   const input = h('input', {
     class: 'create-input', placeholder: 'name, or ! command', maxLength: 500, autocomplete: 'off',
@@ -374,11 +403,16 @@ function startCreate(key) {
       const t = `${p.key}:${name}`;
       if (run && exists(t)) return fail(`There's a session called ${name} already.`);
       if (run) runs.set(t, run);
+      if (cat) {
+        if (!exists(t)) { starts.set(t, { dir, category: cat.key }); startCats.set(t, cat.key); }
+      }
       openSession(t);
     },
   }, h('div', { class: 'create-row' }, input,
     h('button', { type: 'submit', class: 'btn primary' }, 'Create'),
-    iconBtn('x', 'Cancel', cancelCreate)), err);
+    iconBtn('x', 'Cancel', cancelCreate)),
+  cat && h('div', { class: 'create-where' }, `On ${p.label}, in ${dir ? shortPath(dir) : 'your home folder'}`),
+  err);
   renderLists();
   input.focus();
 }
@@ -676,9 +710,11 @@ function viewFor(t) {
   if (!v) {
     // Only a session you opened yourself may be created; reconnecting never recreates one (nor
     // runs its command again).
-    const run = runs.get(t);
+    const run = runs.get(t), start = starts.get(t);
     runs.delete(t);
-    v = new TermView(S.trusted.has(t) ? [t, ...(run ? [run] : [])] : ['--existing', t], {
+    starts.delete(t);
+    const where = start ? [...(start.dir ? ['--in', start.dir] : []), '--into', start.category] : [];
+    v = new TermView(S.trusted.has(t) ? [...where, t, ...(run ? [run] : [])] : ['--existing', t], {
       fontSize: S.fontSize, renderer: store.get('renderer', 'webgl'),
       ctrl: () => S.ctrl, ctrlUsed: () => { S.ctrl = false; bar.setCtrl(false); },
       copied: () => toast('Copied'),
@@ -921,10 +957,11 @@ function withStarting(places) {
   for (const [t, at] of starting) {
     const p = places?.find(x => x.key === keyOf(t)), name = nameOf(t);
     const listed = p?.sessions.find(s => s.name === name);
-    if (!p || p.state !== 'ok' || (listed && !listed.starting) || Date.now() - at > 20000) { starting.delete(t); continue; }
+    if (!p || p.state !== 'ok' || (listed && !listed.starting) || Date.now() - at > 20000) { starting.delete(t); startCats.delete(t); continue; }
     if (!listed) {
       const i = p.sessions.findIndex(s => s.name > name);  // tmux lists sessions by name
-      p.sessions.splice(i < 0 ? p.sessions.length : i, 0, { name, windows: 1, attached: 1, status: '', statusAt: 0, starting: true });
+      p.sessions.splice(i < 0 ? p.sessions.length : i, 0,
+        { name, windows: 1, attached: 1, status: '', statusAt: 0, starting: true, category: startCats.get(t) ?? '' });
     }
   }
   return places;

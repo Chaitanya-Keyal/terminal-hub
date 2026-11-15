@@ -87,6 +87,7 @@ def parse(out):
                 "prefix": f[7][:16] if len(f) > 7 else "",   # the session's tmux prefix, e.g. C-b
                 "category": f[8] if len(f) > 8 else "",
                 "path": f[9] if len(f) > 9 else "",  # the folder it started in
+                "cwd": f[10] if len(f) > 10 else "",  # the one its shell is in now
             })
     return categories, places, orders
 

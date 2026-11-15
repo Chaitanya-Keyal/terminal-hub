@@ -160,6 +160,7 @@ kbd .icon { width: 12px; height: 12px; }
 }
 .create-input::placeholder { color: var(--faint); }
 .create-error:not(:empty) { padding: 5px 2px 0; color: #ff7b72; font-size: 12px; }
+.create-where { padding: 5px 2px 0; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 
 .continue {
   display: flex; align-items: center; gap: 12px; width: 100%; padding: 10px 14px; text-align: left;

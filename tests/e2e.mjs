@@ -435,6 +435,33 @@ try {
     check('places show their icons: a Lucide one, or an emoji',
       (await group('laptop').locator('.group-head .pmark svg').count()) === 1 && (await group('server').locator('.group-head .emoji').textContent()) === '🚀');
 
+    // A category's "+": a new session on its sessions' machine, in the folder their shells share
+    // now (web starts at home, then goes into its project), in that category.
+    const shared = join(hub2.home, 'home-laptop', 'hub-e2e-work');
+    mkdirSync(join(shared, 'web'));
+    hub2.tmux('laptop', 'new-session', '-d', '-s', 'web', '-c', join(hub2.home, 'home-laptop'));
+    hub2.tmux('laptop', 'set-option', '-t', '=web:', '@hub-category', 'work');
+    await until(() => hub2.tmux('laptop', 'display-message', '-p', '-t', '=web:', '#{pane_current_command}') === 'bash');
+    hub2.tmux('laptop', 'send-keys', '-t', '=web:', `cd '${join(shared, 'web')}'`, 'Enter');
+    check('a category on one machine has a "+"', await until(async () =>
+      (await group('Work').locator('.row-name').allTextContents()).join() === 'api,web' && (await group('Work').locator('.group-head .add').count()) === 1));
+    await group('Work').locator('.group-head .add').click();
+    check('... which says where the session starts', await until(async () => (await pg.locator('#sidebar .group.category .create-where').textContent())?.includes('hub-e2e-work')));
+    await pg.locator('.create-input').fill('more');
+    await pg.keyboard.press('Enter');
+    check('... and starts it there, in the category', await until(async () =>
+      hub2.tmux('laptop', 'display-message', '-p', '-t', '=more:', '#{session_path}') === shared
+        && hub2.tmux('laptop', 'show-options', '-v', '-t', '=more:', '@hub-category') === 'work'
+        && (await group('Work').locator('.row-name').allTextContents()).join() === 'api,more,web'),
+      hub2.tmux('laptop', 'display-message', '-p', '-t', '=more:', '#{session_path}'));
+    hub2.tmux('laptop', 'kill-session', '-t', '=more');
+    hub2.tmux('laptop', 'kill-session', '-t', '=web');
+    hub2.tmux('server', 'set-option', '-t', '=bot1:', '@hub-category', 'work');
+    check('a category across machines has none', await until(async () =>
+      (await group('Work').locator('.row-name').allTextContents()).join() === 'api,bot1' && !(await group('Work').locator('.group-head .add').count())));
+    hub2.tmux('server', 'set-option', '-u', '-t', '=bot1:', '@hub-category');
+    await until(async () => (await order()) === 'Work,Bots,laptop,server,slow' && (await group('Work').locator('.row-name').allTextContents()).join() === 'api');
+
     await group('Work').locator('.group-toggle').click();
     check('a group collapses to a count', await until(async () =>
       !(await group('Work').locator('.row').count()) && (await group('Work').locator('.group-count').textContent()) === '1'));

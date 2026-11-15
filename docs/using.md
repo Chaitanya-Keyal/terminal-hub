@@ -61,6 +61,10 @@ The command is typed into the new session's shell, so your aliases work, and whe
 back at the prompt with its output still there (`exit` closes the session). It runs once, when the
 session is made: never on a reconnect, and never in a session that's there already.
 
+A category has a + too when all its sessions are on one machine: the new session goes there, into
+that category, and starts in the deepest folder its sessions' shells are all in right now (your
+home folder if that's only /). The field says which.
+
 ## Order
 
 Drag a session up or down its group to reorder it, onto a category to move it there (categories
