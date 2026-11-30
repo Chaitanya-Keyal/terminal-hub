@@ -42,7 +42,9 @@ They also note the conversation, so after a restart the session comes back with
 Claude Code has no hooks for answering a prompt or for stopping, so during a turn `hub-state`
 watches for those in the background: the prompt closing on screen, and the interruption in
 Claude's transcript. A subagent finishing its work doesn't hide a question the main agent is
-asking you. Outside tmux the hooks do nothing.
+asking you. Claude Code started by Claude Code (say `claude -p` runs from its Bash tool) shares the
+session but not its dot: their events are ignored, so a batch of them can't mark the session as
+waiting or done. Outside tmux the hooks do nothing.
 
 ## OpenCode
 

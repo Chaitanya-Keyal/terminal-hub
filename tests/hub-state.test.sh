@@ -56,6 +56,28 @@ check "a 3 MB event" waiting/main
 printf '{"something":"else"}' | bin/hub-state hook
 check "an event it doesn't know changes nothing" waiting/main
 
+# A Claude Code started by another one (`claude -p` from its Bash tool) inherits the pane, but
+# its events aren't the session's. Fake Claude Code processes: bash under the name claude, N deep,
+# started by tmux, so no real Claude Code (one running these tests, say) is above them.
+ln -s "$(command -v bash)" "$dir/claude"
+cat >"$dir/run-hook" <<'EOF'
+if (($1 > 1)); then "$0" "${BASH_SOURCE[0]}" $(($1 - 1)) "$2"; else printf %s "$2" | bin/hub-state hook; fi
+EOF
+# inside N EVENT [SESSION]: the event from N nested Claude Code processes (run-shell targets a
+# session of its own: it leaves its pane in view mode, where the dialogs below can't be typed)
+tmux new-session -d -s run-shell
+inside() {
+  tmux run-shell -t run-shell "cd '$PWD' && env TMUX='$TMUX' TMUX_PANE='$TMUX_PANE' XDG_STATE_HOME='$XDG_STATE_HOME' \
+    HUB_STATE_BOOT=boot-1 '$dir/claude' '$dir/run-hook' $1 '{\"session_id\":\"${3:-s}\",\"hook_event_name\":\"$2\"}' >/dev/null 2>&1"
+}
+bin/hub-state working
+inside 2 PermissionRequest;       check "a nested Claude Code asking: ignored" working/
+inside 2 Stop nested;             check "a nested Claude Code ending its turn: ignored" working/
+if [[ $(opt @hub-resume) != *nested* ]]; then pass "a nested conversation isn't the one to resume"
+else fail "a nested conversation became the one to resume"; fi
+inside 1 Stop;                    check "the session's own Claude Code still counts" done/
+tmux kill-session -t run-shell
+
 # The watch, for what no hook reports: each prompt and each permission dialog starts one.
 bin/hub-state clear
 sleep 0.6  # the watches started above see the change and stop
