@@ -11,6 +11,11 @@
 #                                          is renamed)
 #   hub-state restore                      after a restart, bring back the sessions it ended (the
 #                                          terminal-hub-restore service runs it once per boot)
+#   hub-state title PANE                   a pane's title changed: name its session after the
+#                                          agent's conversation (see "Naming sessions" below; the
+#                                          hub's tmux settings run it, and `renamed SESSION`)
+#   hub-state name SESSION                 name SESSION after its agent's conversation now, and
+#                                          from then on (the page's "Name after"); prints the name
 #
 # The mark lives in options on the tmux session (@hub-state, and @hub-state-at for when it was
 # set), which the hub reads when it lists sessions. Outside tmux the marks do nothing.
@@ -49,19 +54,20 @@ stopping() {
 
 # save_list: the sessions now, for this boot, replacing the saved list in one step. One line per
 # session: name, folder, category ("-" moved out of any, "." never moved: its folder decides),
-# resume (tab-separated, never run as code).
+# resume, and "keep" if you named it by hand (tab-separated, never run as code).
 save_list() {
-  local fmt=$'#{session_name}\t#{pane_current_path}\t=#{@hub-category}\t=#{@hub-resume}' name dir cat res tmp
+  local fmt=$'#{session_name}\t#{pane_current_path}\t=#{@hub-category}\t=#{@hub-resume}\t=#{@hub-keep-name}' name dir cat res keep tmp
   tmp=$(mktemp "$SAVED.XXXXXX") || return 1
   {
     printf 'boot\t%s\n' "$boot"
-    tmux list-sessions -F "$fmt" 2>/dev/null | while IFS=$'\t' read -r name dir cat res; do
+    tmux list-sessions -F "$fmt" 2>/dev/null | while IFS=$'\t' read -r name dir cat res keep; do
       [[ $name =~ $NAME_RE ]] || continue
       [[ $dir == /* && $dir != *[[:cntrl:]]* ]] || dir=''
       cat=${cat#=} res=${res#=}
       [[ $cat =~ $NAME_RE || $cat == - ]] || cat=''
       [[ $res =~ $RESUME_RE ]] || res=''
-      printf 'session\t%s\t%s\t%s\t%s\n' "$name" "${dir:--}" "${cat:-.}" "${res:--}"
+      keep=${keep#=}
+      printf 'session\t%s\t%s\t%s\t%s%s\n' "$name" "${dir:--}" "${cat:-.}" "${res:--}" "${keep:+$'\t'keep}"
     done
   } >"$tmp" && mv "$tmp" "$SAVED"
 }
@@ -69,14 +75,15 @@ save_list() {
 # restore_list: bring back the sessions saved in an earlier boot that aren't running, then type
 # their agent's resume command once their shell shows its prompt (or after 10 s anyway).
 restore_list() {
-  local kind name dir cat res typed=() i n cmd left
-  while IFS=$'\t' read -r kind name dir cat res; do
+  local kind name dir cat res keep typed=() i n cmd left
+  while IFS=$'\t' read -r kind name dir cat res keep; do
     [[ $kind == session && $name =~ $NAME_RE ]] || continue
     tmux has-session -t "=$name" 2>/dev/null && continue
     [[ $dir == /* && -d $dir ]] || dir=$HOME
     # Not with the lock: the first session starts the tmux server, which would keep it for good.
     tmux new-session -d -s "$name" -c "$dir" 2>/dev/null 9<&- || continue
     [[ $cat =~ $NAME_RE || $cat == - ]] && tmux set-option -q -t "=$name:" @hub-category "$cat"
+    [[ $keep == keep ]] && tmux set-option -q -t "=$name:" @hub-keep-name 1
     if [[ $res =~ $RESUME_RE ]]; then
       tmux set-option -q -t "=$name:" @hub-resume "$res"
       typed+=("$name" "$res")
@@ -112,8 +119,94 @@ sync() {
   save_list
 }
 
+# Naming sessions after their agent's conversation. Claude Code and OpenCode put the
+# conversation's name in the terminal title ("✳ Fix the login page", the mark spinning while it
+# works; "OC | Fix the login page"), and the hub's tmux settings run `hub-state title PANE`
+# whenever a pane's title changes. That keeps the name in @hub-agent (the page's "Name after"
+# uses it) and, when the option @hub-auto-name is on, renames the session to it: fix-the-login-page.
+# A session you rename by hand (@hub-keep-name, set by `renamed`) keeps its name, until you pick
+# "Name after" on the page (`hub-state name`). Earlier names go in @hub-was, so the hub follows.
+
+# agent_name TITLE COMMAND: the conversation's name in a pane's title, or nothing.
+agent_name() {
+  local LC_ALL=C t=$1 mark
+  t=${t//[[:cntrl:]]/ }
+  if [[ $t == 'OC | '* ]]; then
+    t=${t#'OC | '}
+  elif [[ $2 =~ ^(claude|node)$ && $t == *' '* ]]; then
+    mark=${t%% *}  # one symbol (a few bytes of UTF-8), not a word
+    [[ -n $mark && ${#mark} -le 4 && $mark != *[A-Za-z0-9]* ]] || return 0
+    t=${t#* }
+  else
+    return 0
+  fi
+  t=${t%$'\xe2\x80\xa6'}  # OpenCode cuts long names with an ellipsis
+  [[ $t == 'Claude Code' ]] && return 0
+  printf '%s' "${t:0:80}"
+}
+
+# slug NAME: NAME as a session name, lower case, words joined with -, at most 28 characters (room
+# for a -2), not cutting a word in half where it can help it.
+slug() {
+  local LC_ALL=C s=${1,,}
+  s=${s//[^a-z0-9]/-}
+  while [[ $s == *--* ]]; do s=${s//--/-}; done
+  s=${s#-}
+  if ((${#s} > 28)); then
+    s=${s:0:29}
+    if [[ ${s:0:28} == *-* ]]; then s=${s%-*}; else s=${s:0:28}; fi
+  fi
+  printf '%s' "${s%-}"
+}
+
+# title TARGET [now]: TARGET's pane title changed (or, with now, the page asked to name the
+# session after its agent): remember the agent's name, and rename the session if it should be.
+# Prints the session's name when it was asked to.
+title() {
+  local sid name active cmd auto keep was agent t raw want new i=2 w f
+  IFS=$'\t' read -r sid name active cmd auto keep was agent t < <(tmux display-message -p -t "$1" \
+    $'#{session_id}\t#{session_name}\t#{&&:#{pane_active},#{window_active}}\t#{pane_current_command}\t=#{@hub-auto-name}\t=#{@hub-keep-name}\t=#{@hub-was}\t=#{@hub-agent}\t#{pane_title}' 2>/dev/null)
+  [[ -n $sid ]] || return 1
+  [[ $active == 1 ]] || return 0  # another pane than the one you're in
+  raw=$(agent_name "$t" "$cmd")
+  [[ -n $raw && $raw != "${agent#=}" ]] && tmux set-option -q -t "$sid" @hub-agent "$raw"
+  [[ -n $raw ]] || raw=${agent#=}
+  if [[ ${2:-} == now ]]; then
+    [[ -n $raw ]] || { echo "no Claude Code or OpenCode conversation name here" >&2; return 1; }
+    tmux set-option -qu -t "$sid" @hub-keep-name
+  elif [[ ${auto#=} != on || -n ${keep#=} || -z $raw ]]; then
+    return 0
+  fi
+  want=$(slug "$raw")
+  [[ $want =~ $NAME_RE ]] || { [[ ${2:-} == now ]] && echo "$name"; return 0; }
+  if [[ $name == "$want" || $name =~ ^$want-[0-9]+$ ]]; then  # already (a -2 for a taken name)
+    [[ ${2:-} == now ]] && echo "$name"
+    return 0
+  fi
+  new=$want
+  while tmux has-session -t "=$new" 2>/dev/null; do new=$want-$((i++)); done
+  # Up to 5 earlier names, newest first.
+  f=$name
+  for w in ${was#=}; do [[ $w == "$new" || " $f " == *" $w "* ]] || f+=" $w"; done
+  read -ra w <<<"$f"
+  tmux set-option -q -t "$sid" @hub-named "$new" \; set-option -q -t "$sid" @hub-was "${w[*]:0:5}" \; \
+    rename-session -t "$sid" "$new" 2>/dev/null || return 1
+  [[ ${2:-} == now ]] && echo "$new"
+  return 0
+}
+
+# renamed SESSION: after any rename. One that naming didn't make was by hand: that name stays.
+renamed() {
+  local name named
+  IFS=$'\t' read -r name named < <(tmux display-message -p -t "$1" $'#{session_name}\t=#{@hub-named}' 2>/dev/null)
+  [[ -n $name && ${named#=} != "$name" ]] && tmux set-option -q -t "$1" @hub-keep-name 1
+}
+
 case ${1:-} in
   save | restore) sync; exit 0 ;;
+  title) title "${2:-}"; exit 0 ;;
+  renamed) renamed "${2:-}"; sync; exit 0 ;;
+  name) title "${2:-}" now; exit ;;
 esac
 
 if [ -z "${TMUX:-}" ] || [ -z "${TMUX_PANE:-}" ]; then
@@ -254,6 +347,6 @@ case ${1:-} in
   resume) [[ ${2:-} =~ ^(claude|opencode)$ ]] && remember "$2" "${3:-}" ;;
   watch) watch "${2:-}" "${3:-}" ;;  # started by hook
   *) echo "usage: hub-state working|waiting|done|clear|save|restore, hub-state resume claude|opencode [ID]," \
-       "or hub-state hook (see integrations/)" >&2; exit 2 ;;
+       "hub-state name SESSION, or hub-state hook (see integrations/)" >&2; exit 2 ;;
 esac
 exit 0

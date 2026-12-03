@@ -15,7 +15,7 @@ const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/;  // as terminal-hub's: no l
 const APP = document.title;
 const STATUS = { working: 'Working', waiting: 'Needs you', done: 'Done' };
 
-/** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, cwd?: string, starting?: boolean}} Session */
+/** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, cwd?: string, was?: string[], agent?: string, starting?: boolean}} Session */
 /** @typedef {{key: string, label: string, colour: string, icon?: string, state: 'ok' | 'locked' | 'unreachable' | 'pending', sessions: Session[]}} Place */
 /** @typedef {{key: string, label: string, icon?: string, editable?: boolean}} Category */
 /** @typedef {{p: Place, s: Session}} Item */
@@ -870,6 +870,7 @@ function applyList(text) {
   lastList = text;
   S.categories = list.categories ?? [];
   S.orders = list.orders ?? {};
+  followRenames(list.places);
   S.places = withStarting(list.places);
   notifyChanges();
   return true;
@@ -1145,6 +1146,8 @@ function sessionMenu(t, at) {
       views.get(t)?.status === 'open' && item('paperclip', 'Send a file…', () => { closeMenu(); pickFiles(files => sendFiles(t, files)); }),
       item('text-select', 'Select text…', () => { closeMenu(); selectText(t); }),
       item('pencil', 'Rename', rename),
+      agent && !namedAfter(nameOf(t), agent) &&
+        item('sparkles', `Name after “${agent.length > 30 ? `${agent.slice(0, 29)}…` : agent}”`, nameAfter),
       item('tag', 'Move to category', pickCategory),
       item('trash-2', 'Kill session', () => kit.confirm(title, ['Kill ', h('b', {}, nameOf(t)), '? Everything running in it stops.'], 'Kill', async () => {
         const r = await runHub(['--kill', t]);
@@ -1153,6 +1156,15 @@ function sessionMenu(t, at) {
         killed(t);
         return '';
       }), 'danger'));
+
+    // Named after the Claude Code or OpenCode conversation in it, now and as that changes.
+    const agent = sessionOf(t)?.agent ?? '';
+    const nameAfter = async () => {
+      closeMenu();
+      const r = await runHub(['--name', t]);
+      if (!r.ok) return toast(r.message || "Couldn't name it.", 4500);
+      if (r.message && r.message !== nameOf(t)) renamed(t, `${keyOf(t)}:${r.message}`);
+    };
 
     const moveTo = async key => {
       const r = await runHub(['--category', t, key || '-']);
@@ -1310,8 +1322,35 @@ function closeMenu() {
   back?.focus();
 }
 
-// A session has a new name: everything that knew it by the old one follows.
-function renamed(old, t) {
+// Sessions named after their agent's conversation (hub-state) were renamed outside the page: what
+// knew one by an earlier name (in its @hub-was) follows it.
+/** @param {Place[] | null} places */
+function followRenames(places) {
+  const known = new Set([...views.keys(), ...S.panes, ...S.recent, ...starting.keys(), ...S.trusted, ...Object.keys(S.seen)]);
+  if (S.current) known.add(S.current);
+  for (const t of known) {
+    const p = places?.find(x => x.key === keyOf(t)), name = nameOf(t);
+    if (!p || p.state !== 'ok' || p.sessions.some(s => s.name === name)) continue;
+    const s = p.sessions.find(x => x.was?.includes(name));
+    if (s) renamed(t, `${p.key}:${s.name}`, true);
+  }
+}
+
+/** A conversation's name as a session name, the way hub-state makes it. @param {string} s */
+function slug(s) {
+  s = s.replace(/[A-Z]/g, c => c.toLowerCase()).replace(/[^a-z0-9]+/g, '-').replace(/^-/, '');
+  if (s.length > 28) {
+    s = s.slice(0, 29);
+    s = s.slice(0, 28).includes('-') ? s.slice(0, s.lastIndexOf('-')) : s.slice(0, 28);
+  }
+  return s.replace(/-$/, '');
+}
+/** Whether NAME already is the one "Name after" would give. @param {string} name @param {string} agent */
+const namedAfter = (name, agent) => { const want = slug(agent); return !want || name === want || new RegExp(`^${want}-\\d+$`).test(name); };
+
+// A session has a new name: everything that knew it by the old one follows. (FOLLOWED: the list
+// already has it, so no toast and no new list.)
+function renamed(old, t, followed = false) {
   const v = views.get(old);
   if (v) {
     views.delete(old);
@@ -1328,6 +1367,7 @@ function renamed(old, t) {
   if (old in S.seen) { S.seen[t] = S.seen[old]; delete S.seen[old]; store.set('seen', S.seen); }
   if (S.trusted.delete(old)) S.trusted.add(t);
   for (const order of Object.values(S.orders)) { const i = order.indexOf(old); if (i >= 0) order[i] = t; }  // as the hub does
+  if (followed) return;
   const s = sessionOf(old);
   if (s) s.name = nameOf(t);
   toast(`Renamed to ${nameOf(t)}`);

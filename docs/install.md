@@ -64,7 +64,10 @@ remember the sessions so a restart doesn't lose them ([using.md](using.md#after-
 set -g @hub-tag laptop               # default: the hostname
 set -g @hub-colour '#7ee787'
 source-file -q ~/.local/share/terminal-hub/tmux.conf
+set -g @hub-auto-name on             # optional: name sessions after their agent's conversation
 ```
+
+The last line is explained in [agents.md](agents.md#session-names).
 
 ## Updating and removing
 

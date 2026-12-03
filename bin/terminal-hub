@@ -12,6 +12,8 @@
 #   terminal-hub --config      the same without listing sessions (no network: just the config)
 #   terminal-hub --unlock KEY  ask once for the passphrase of place KEY's ssh key
 #   terminal-hub --rename KEY:NAME NEW   rename a session (the page's session menu runs this)
+#   terminal-hub --name KEY:NAME         name a session after the Claude Code or OpenCode
+#                              conversation in it, now and as it changes (hub-state name)
 #   terminal-hub --kill KEY:NAME         end a session and everything running in it
 #   terminal-hub --category KEY:NAME CAT put a session in category CAT (- for none)
 #   terminal-hub --new-category LABEL ICON [PATTERN...]   make a category (the page does this)
@@ -28,7 +30,7 @@
 # When a session closes, the attach tells the page why, with a private OSC 7766 sequence that
 # other terminals ignore: "detached", "ended", "refused" (tmux wouldn't attach; its error is on the
 # screen) or "lost" (the connection to the place dropped).
-# The page's commands (--rename, --kill, the category ones) answer the same way: "ok[;MESSAGE]"
+# The page's commands (--rename, --name, --kill, the category ones) answer the same way: "ok[;MESSAGE]"
 # or "failed;MESSAGE".
 #
 # install.sh copies this to ~/.local/bin; edit the copy in the repo.
@@ -90,7 +92,7 @@ ORDER_RE=$'^[cp]:[A-Za-z0-9_-]{1,32}\t'
 LIST_SSH=(-o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o "ControlPath=$RUN/ssh-%C"
   -o ControlPersist=60)
 # Tab-separated. `read` merges empty fields, so the ones that can be empty start with "=".
-FMT=$'#{session_name}\t#{session_windows}\t#{session_attached}\t#{prefix}\t#{session_path}\t=#{@hub-category}\t=#{@hub-state}\t=#{@hub-state-at}\t=#{pane_current_path}'
+FMT=$'#{session_name}\t#{session_windows}\t#{session_attached}\t#{prefix}\t#{session_path}\t=#{@hub-category}\t=#{@hub-state}\t=#{@hub-state-at}\t=#{pane_current_path}\t=#{@hub-was}\t=#{@hub-agent}'
 
 # list I: place I's sessions, one FMT line each.
 # No tmux server means no sessions, not an error, hence the `exit 0`s. Returns 2 when ssh was
@@ -145,11 +147,34 @@ category_of() {
   done
 }
 
+# order_follow I: sessions in place I that were named after their agent (hub-state title) take
+# the place their earlier name (@hub-was) had in the order.
+order_follow() {
+  local name was old entries
+  [[ -f $ORDER ]] || return 0
+  while IFS=$'\t' read -r name _ _ _ _ _ _ _ _ was _; do
+    was=${was#=}
+    [[ -n $was && -n $name ]] || continue
+    entries=$(tr '\t' '\n' <"$ORDER")
+    grep -qxF -- "${KEY[$1]}:$name" <<<"$entries" && continue
+    for old in $was; do
+      if [[ $old =~ $NAME_RE ]] && grep -qxF -- "${KEY[$1]}:$old" <<<"$entries"; then
+        order_rename "${KEY[$1]}:$old" "${KEY[$1]}:$name"
+        break
+      fi
+    done
+  done <"$TMPD/$1"
+}
+
 # The page's list: the categories, then each place (all, or the indexes given) and its sessions.
 # With LIST=0 (--config), places come without sessions and with the state "pending".
 cmd_list() {
-  local i c st name win att prefix path cat state at cwd CAT line want=("$@")
+  local i c st name win att prefix path cat state at cwd was agent CAT line want=("$@")
   ((${#want[@]})) || want=("${!KEY[@]}")
+  if ((LIST)); then
+    list_all "${want[@]}"
+    for i in "${want[@]}"; do [[ $(<"$TMPD/$i.rc") == 0 ]] && order_follow "$i"; done
+  fi
   for c in "${!CAT_KEY[@]}"; do
     printf 'category\t%s\t%s\t%s\t%s\n' "${CAT_KEY[c]}" "${CAT_LABEL[c]}" "${CAT_ICON[c]}" \
       "$( ((CAT_PAGE[c])) && echo page || echo config)"
@@ -157,17 +182,16 @@ cmd_list() {
   if [[ -f $ORDER ]]; then
     while IFS= read -r line; do [[ $line =~ $ORDER_RE ]] && printf 'order\t%s\n' "$line"; done <"$ORDER"
   fi
-  ((LIST)) && list_all "${want[@]}"
   for i in "${want[@]}"; do
     st=pending
     ((LIST)) && case $(<"$TMPD/$i.rc") in 0) st=ok ;; 2) st=locked ;; *) st=unreachable ;; esac
     printf 'place\t%s\t%s\t%s\t%s\t%s\n' "${KEY[i]}" "${LABEL[i]}" "${COLOUR[i]}" "$st" "${ICON[${KEY[i]}]:-}"
     ((LIST)) || continue
-    while IFS=$'\t' read -r name win att prefix path cat state at cwd; do
+    while IFS=$'\t' read -r name win att prefix path cat state at cwd was agent; do
       [[ -n $name ]] || continue
       category_of "$i" "$name" "$path" "${cat#=}"
-      printf 'session\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${KEY[i]}" "$name" "$win" "$att" "${state#=}" "${at#=}" \
-        "$prefix" "$CAT" "$path" "${cwd#=}"
+      printf 'session\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${KEY[i]}" "$name" "$win" "$att" "${state#=}" "${at#=}" \
+        "$prefix" "$CAT" "$path" "${cwd#=}" "${was#=}" "${agent#=}"
     done <"$TMPD/$i"
   done
   ((LIST)) && rm -rf "$TMPD"
@@ -279,6 +303,19 @@ cmd_rename() {
   out=$(in_place "$I" "tmux rename-session -t $(q "=$NAME") $2" 2>&1) || answer 1 "$out"
   order_rename "${KEY[I]}:$NAME" "${KEY[I]}:$2"
   answer 0
+}
+
+# --name KEY:NAME: hub-state names the session after its agent's conversation and prints the
+# name it has then. NAME follows NAME_RE here: it goes into the place's shell unquoted.
+cmd_name() {
+  local out
+  session "${1:-}"
+  [[ $NAME =~ $NAME_RE ]] || answer 1 "rename it first: $NAME_RULE"
+  out=$(in_place "$I" "sh -c '\"\$HOME/.local/bin/hub-state\" name =$NAME:'" 2>&1) ||
+    answer 1 "${out:-no Claude Code or OpenCode conversation name here}"
+  [[ $out =~ $NAME_RE ]] || answer 1 "${out:-failed}"
+  [[ $out == "$NAME" ]] || order_rename "${KEY[I]}:$NAME" "${KEY[I]}:$out"
+  answer 0 "$out"
 }
 
 cmd_category() {
@@ -521,11 +558,12 @@ case ${1:-} in
   --existing) go "${2:-}" existing ;;
   --unlock) cmd_unlock "${2:-}" ;;
   --rename) cmd_rename "${2:-}" "${3:-}" ;;
+  --name) cmd_name "${2:-}" ;;
   --kill) cmd_kill "${2:-}" ;;
   --receive) cmd_receive "${2:-}" "${3:-}" ;;
   --capture) cmd_capture "${2:-}" ;;
   --check) cmd_check ;;
-  -h | --help) sed -n '2,32p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
   '') cmd_pick ;;
   -*) die "unknown option $1 (see terminal-hub --help)" ;;
   *) go "$1" '' "${2:-}" ;;

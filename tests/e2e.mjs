@@ -7,7 +7,7 @@
 // Needs ttyd, tmux and python3. PLAYWRIGHT (a path to playwright's index.mjs) and CHROMIUM (a
 // browser executable) override the defaults.
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startHub, launch, until, sleep } from './harness.mjs';
@@ -191,6 +191,38 @@ try {
   check('a renamed session keeps its place', await until(async () => (await names(page)).join() === 'beta-2,alpha,gamma') && order().includes('laptop:beta-2\tlaptop:alpha'),
     `${(await names(page)).join()} / ${JSON.stringify(order())}`);
   await renameTo('beta-2', 'beta');
+
+  // Named after its agent's conversation by hub-state, outside the page (which leaves the old name
+  // in @hub-was): the open pane, the address and the order follow it.
+  tmux('laptop', 'set-option', '-t', '=alpha:', '@hub-was', 'alpha');
+  tmux('laptop', 'rename-session', '-t', '=alpha', 'trip-plans');
+  check('a session renamed outside the page stays open, under its new name', await until(async () =>
+    page.url().endsWith('?arg=laptop:trip-plans') && (await names(page)).join() === 'beta,trip-plans,gamma'), `${page.url()} ${(await names(page)).join()}`);
+  check('... still attached, not "ended"', clients('laptop').includes('trip-plans') && (await page.locator('#panes .pane').count()) === 1
+    && !(await page.locator('#toast').textContent()).includes('ended'));
+  check('... and in its place in the order', await until(() => order().includes('laptop:beta\tlaptop:trip-plans')), JSON.stringify(order()));
+  // "Name after": the title hook keeps the conversation's name in @hub-agent (set by hand here), and
+  // `terminal-hub --name` runs the place's hub-state.
+  mkdirSync(join(hub.home, 'home-laptop/.local/bin'), { recursive: true });
+  symlinkSync(join(hub.home, '.local/bin/hub-state'), join(hub.home, 'home-laptop/.local/bin/hub-state'));
+  tmux('laptop', 'select-pane', '-t', '=trip-plans:', '-T', 'OC | Alpha again');
+  tmux('laptop', 'set-option', '-t', '=trip-plans:', '@hub-agent', 'Alpha again');
+  const offers = async () => {  // once a list with it arrives
+    await row(page, 'trip-plans').click({ button: 'right' });
+    if (await page.locator('.menu .menu-item', { hasText: 'Name after “Alpha again”' }).isVisible()) return true;
+    await page.keyboard.press('Escape');
+    return false;
+  };
+  check("the ⋯ menu offers the conversation's name", await until(offers));
+  await page.locator('.menu .menu-item', { hasText: 'Name after' }).click();
+  check('"Name after" renames it, and the pane follows', await until(async () =>
+    page.url().endsWith('?arg=laptop:alpha-again') && (await names(page)).join() === 'beta,alpha-again,gamma' && clients('laptop').includes('alpha-again')),
+    `${page.url()} ${(await names(page)).join()}`);
+  check('... in the order too', order().includes('laptop:beta\tlaptop:alpha-again'), JSON.stringify(order()));
+  await row(page, 'alpha-again').click({ button: 'right' });
+  check('... after which it no longer offers it', (await page.locator('.menu .menu-item', { hasText: 'Name after' }).count()) === 0);
+  await page.keyboard.press('Escape');
+  await renameTo('alpha-again', 'alpha');
 
   tmux('laptop', 'new-session', '-d', '-s', 'my notes');  // tmux allows the space; the hub can't attach to it
   check("a session the hub can't open is dimmed", await until(() => row(page, 'my notes').evaluate(el => el.classList.contains('off'))));

@@ -88,6 +88,8 @@ def parse(out):
                 "category": f[8] if len(f) > 8 else "",
                 "path": f[9] if len(f) > 9 else "",  # the folder it started in
                 "cwd": f[10] if len(f) > 10 else "",  # the one its shell is in now
+                "was": f[11].split()[:5] if len(f) > 11 else [],  # earlier names (named after its agent)
+                "agent": f[12][:80] if len(f) > 12 else "",  # its agent's conversation name
             })
     return categories, places, orders
 

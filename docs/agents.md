@@ -60,3 +60,25 @@ its tmux pane even when OpenCode's server is the shared background service. inst
 The dot is working while one of the window's tabs is busy, waiting when one asks for a permission
 or a question, done when they finish, and cleared when you stop one with Esc or close OpenCode.
 It also notes the conversation on screen, for `opencode --session ID` after a restart.
+
+## Session names
+
+Claude Code and OpenCode show the conversation's name in the terminal title: the one you gave it
+(`/rename` in Claude Code), or the topic they picked. The hub can name the session after it:
+
+- **Name after** in a session's ⋯ renames it once, as a session name (`Fix the login page` becomes
+  `fix-the-login-page`, with a `-2` if that's taken), and from then on it follows the conversation.
+- Or have every session follow its conversation by itself: in `~/.tmux.conf` on that machine,
+  after the hub's settings,
+
+  ```tmux
+  set -g @hub-auto-name on
+  ```
+
+  A session you rename by hand (its ⋯, or tmux's own rename) keeps that name, until you pick
+  **Name after** again. Open panes, links and the order on the page follow the new name.
+
+It's off by default because anything that drives sessions by name (a script running
+`tmux send-keys -t build`, say) would lose them. It needs the hub's tmux settings
+([install.md](install.md#tmux-settings)), which run `hub-state title` whenever a title changes;
+no hooks or plugin needed.

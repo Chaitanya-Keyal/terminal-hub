@@ -4,7 +4,8 @@
 
 Click a session to open it. Shift+click, or the split button that appears on hover, opens it in a
 new pane beside the others (up to four). The ⋯ button next to a session, or a right-click on it,
-renames it, moves it to another category, kills it (after asking), shows its text to select
+renames it (or names it after the Claude Code or OpenCode conversation in it:
+[agents.md](agents.md#session-names)), moves it to another category, kills it (after asking), shows its text to select
 (see Phone, below), and for an open session sends a file. Drag sessions to reorder them or move them between groups (see Order, below).
 Click a group's name to collapse it (a collapsed one still shows a session that needs you). Press +
 by a place for a new session (see below).

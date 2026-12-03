@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "$0")/.." || exit 1
 dir=$(mktemp -d)
 # -S everywhere it matters: run inside tmux, a bare `tmux kill-server` would end your own server.
-trap 'tmux -S "$dir/sock" kill-server 2>/dev/null; tmux -S "$dir/sock2" kill-server 2>/dev/null; rm -rf "$dir"' EXIT
+trap 'for s in sock sock2 sock3; do tmux -S "$dir/$s" kill-server 2>/dev/null; done; rm -rf "$dir"' EXIT
 tmux -S "$dir/sock" -f /dev/null new-session -d -s t
 export TMUX="$dir/sock,0,0"
 # The saved session list goes here, never into your own; the boot is made up.
@@ -198,6 +198,84 @@ TMUX="$dir/sock2,0,0" HUB_STATE_BOOT=boot-5 bin/hub-state restore
 if TMUX="$dir/sock2,0,0" timeout 5 env HUB_STATE_BOOT=boot-5 bin/hub-state save; then pass "the tmux server a restore starts doesn't hold the lock"
 else fail "a save after a restore that started the tmux server waited for the lock"; fi
 tmux -S "$dir/sock2" kill-server 2>/dev/null
+
+# Naming sessions after their agent's conversation: tmux runs `hub-state title PANE` when a pane's
+# title changes (here, by hand). The fake Claude Code from above runs in the pane.
+export HUB_STATE_BOOT=boot-5  # the saved list's boot (above): renames save it, which mustn't restore
+names() { tmux ls -F '#S' | sort | tr '\n' ' '; }
+# o NAME OPTION, retitle NAME TITLE [PANE]
+o() { tmux display-message -p -t "=$1:" "#{$2}"; }
+retitle() { local p="=$1:${3:+.$3}"; tmux select-pane -t "$p" -T "$2" && bin/hub-state title "$(tmux display-message -p -t "$p" '#{pane_id}')"; }
+tmux new-session -d -s c1 "'$dir/claude' --norc --noprofile"
+retitle c1 '✳ Fix the login page'
+if [[ $(names) == 'c1 t ' && $(o c1 @hub-agent) == 'Fix the login page' ]]; then pass "naming off: the name is kept for the page, the session isn't renamed"
+else fail "naming off: sessions $(names), agent '$(o c1 @hub-agent)'"; fi
+tmux set-option -g @hub-auto-name on
+retitle c1 '✳ Fix the login page'
+if [[ $(names) == 'fix-the-login-page t ' && $(o fix-the-login-page @hub-was) == c1 ]]; then pass "naming on: Claude Code's name becomes the session's"
+else fail "naming on: sessions $(names), was '$(o fix-the-login-page @hub-was)'"; fi
+retitle fix-the-login-page '⠐ Fix the login page'
+retitle fix-the-login-page '✳ Claude Code'
+if [[ $(names) == 'fix-the-login-page t ' ]]; then pass "the spinner and Claude Code's own title change nothing"; else fail "now: $(names)"; fi
+tmux new-session -d -s c2 "'$dir/claude' --norc --noprofile"
+retitle c2 '✳ Fix the login page'
+if [[ $(names) == 'fix-the-login-page fix-the-login-page-2 t ' ]]; then pass "a name that's taken gets a -2"; else fail "a taken name: $(names)"; fi
+retitle fix-the-login-page-2 '✳ Fix the login page'
+if [[ $(names) == 'fix-the-login-page fix-the-login-page-2 t ' ]]; then pass "and keeps it"; else fail "the -2 moved: $(names)"; fi
+tmux kill-session -t =fix-the-login-page-2
+
+tmux rename-session -t =fix-the-login-page: mine && bin/hub-state renamed "$(o mine session_id)"
+retitle mine '✳ Something else'
+if [[ $(names) == 'mine t ' && $(o mine @hub-agent) == 'Something else' ]]; then pass "renamed by hand: that name stays"
+else fail "renamed by hand: $(names)"; fi
+got=$(bin/hub-state name =mine:)
+if [[ $got == something-else && $(names) == 'something-else t ' && -z $(o something-else @hub-keep-name) ]]
+then pass "name: after the agent again, and from then on"; else fail "name printed '$got', sessions $(names)"; fi
+# (tmux doesn't tell a rename's hook the old name, so fix-the-login-page isn't among them.)
+if [[ $(o something-else @hub-was) == 'mine c1' ]]; then pass "earlier names, newest first"
+else fail "earlier names: '$(o something-else @hub-was)'"; fi
+retitle something-else '✳ A rather long conversation title that goes on'
+if [[ $(names) == 'a-rather-long-conversation t ' ]]; then pass "a long name is cut at a word"; else fail "a long name: $(names)"; fi
+
+tmux new-session -d -s oc "'$dir/claude' --norc --noprofile"
+retitle oc 'OC | Ship it…'
+if tmux has-session -t =ship-it 2>/dev/null; then pass "OpenCode's name, without its ellipsis"; else fail "OpenCode: $(names)"; fi
+# shellcheck disable=SC2016  # on purpose: a title that would run code if it were run as code
+retitle ship-it 'OC | $(touch '"$dir"'/pwned) `id` ; rm -rf /'
+if [[ ! -e $dir/pwned ]] && tmux ls -F '#S' | grep -qx 'touch-[a-z0-9-]*'; then pass "a hostile title is only a name"; else fail "a hostile title: $(names), pwned: $([[ -e $dir/pwned ]] && echo yes)"; fi
+tmux kill-session -t "=$(tmux ls -F '#S' | grep -x 'touch-[a-z0-9-]*')"
+tmux new-session -d -s sh1 -- bash --norc --noprofile
+retitle sh1 '✳ Not an agent'
+if tmux has-session -t =sh1 2>/dev/null; then pass "a shell's title with a mark: not an agent's"; else fail "a shell was renamed: $(names)"; fi
+tmux kill-session -t =sh1
+tmux split-window -d -t =a-rather-long-conversation: "'$dir/claude' --norc --noprofile"
+retitle a-rather-long-conversation '✳ From the other pane' 1
+if tmux has-session -t =a-rather-long-conversation 2>/dev/null; then pass "a pane you're not in doesn't name the session"; else fail "the other pane renamed it: $(names)"; fi
+if [[ $(bin/hub-state name =t: 2>&1; echo "rc=$?") == *'no Claude Code or OpenCode'*rc=1 ]]; then pass "name with no agent: says so, fails"
+else fail "name with no agent: $(bin/hub-state name =t: 2>&1)"; fi
+
+tmux rename-session -t =a-rather-long-conversation: kept && bin/hub-state renamed "$(o kept session_id)"
+bin/hub-state save
+if grep -qx $'session\tkept\t[^\t]*\t.\t-\tkeep' "$saved"; then pass "a name given by hand is saved as such"; else fail "saved: $(grep kept "$saved")"; fi
+tmux kill-session -t =kept
+HUB_STATE_BOOT=boot-9 bin/hub-state restore
+if [[ $(o kept @hub-keep-name) == 1 ]]; then pass "and comes back as such"; else fail "restored without its mark"; fi
+for s in kept ship-it; do tmux kill-session -t "=$s" 2>/dev/null; done
+tmux set-option -gu @hub-auto-name
+
+# The hub's tmux settings: a title change really runs it (quoting included), and a rename by hand
+# really marks the session. A server of its own, with a home where hub-state is installed.
+mkdir -p "$dir/home/.local/bin" && ln -s "$PWD/bin/hub-state" "$dir/home/.local/bin/hub-state"
+H=(env -u TMUX -u TMUX_PANE HOME="$dir/home" XDG_STATE_HOME="$dir/state3" tmux -S "$dir/sock3")
+"${H[@]}" -f tmux/hub.conf new-session -d -s 'x1' "'$dir/claude' --norc --noprofile"
+"${H[@]}" set-option -g @hub-auto-name on
+"${H[@]}" select-pane -t =x1: -T '✳ Hooked up'
+for _ in $(seq 20); do "${H[@]}" has-session -t =hooked-up 2>/dev/null && break; sleep 0.1; done
+if "${H[@]}" has-session -t =hooked-up 2>/dev/null; then pass "the tmux settings run it on a title change"; else fail "no rename from the hook: $("${H[@]}" ls -F '#S')"; fi
+"${H[@]}" rename-session -t =hooked-up by-hand
+for _ in $(seq 20); do [[ $("${H[@]}" display-message -p -t =by-hand: '#{@hub-keep-name}') == 1 ]] && break; sleep 0.1; done
+if [[ $("${H[@]}" display-message -p -t =by-hand: '#{@hub-keep-name}') == 1 ]]; then pass "and mark a rename by hand"; else fail "the rename hook didn't mark it"; fi
+"${H[@]}" kill-server
 
 if env -u TMUX -u TMUX_PANE bin/hub-state hook <<<'{}'; then pass "outside tmux: does nothing"; else fail "outside tmux: failed"; fi
 bin/hub-state bogus 2>/dev/null
