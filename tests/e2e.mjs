@@ -129,6 +129,33 @@ try {
   check('an image pasted into a terminal is sent the same way', await until(() => readSent('image.png') === 'pasted' && screen('laptop', 'alpha').includes(sent('image.png'))));
   await page.keyboard.press('Control+U');  // clear the typed paths
 
+  // Pictures: the page answers tmux's terminal query as one that draws Sixel, and a program in
+  // tmux sends one through to it, as leaf does (tmux's passthrough; leaf turns it on itself).
+  check('tmux sees that the page shows pictures', tmux('laptop', 'list-clients', '-t', 'alpha', '-F', '#{client_termfeatures}').includes('sixel'));
+  const red = async (/** @type {import('playwright').Page} */ pg) => pg.locator('.pane.focused canvas.xterm-image-layer').evaluate(c => {
+    const { data } = /** @type {HTMLCanvasElement} */ (c).getContext('2d').getImageData(0, 0, c.width, c.height);
+    for (let i = 0; i < data.length; i += 4) if (data[i] > 200 && data[i + 1] < 50 && data[i + 3] > 200) return true;
+    return false;
+  });
+  tmux('laptop', 'set-option', '-p', '-t', '=alpha:', 'allow-passthrough', 'on');
+  // A red 60×12 square at row 2, column 30, wrapped for tmux to pass through (each ESC in it
+  // doubled), then the cursor goes below it: tmux doesn't know it's there, and text over a picture
+  // removes it (leaf keeps its text off them too).
+  const square = "clear; printf '\\033[2;30H\\033Ptmux;\\033\\033Pq#1;2;100;0;0#1!60~-#1!60~\\033\\033\\\\\\033\\\\\\033[6;1H'\n";
+  await page.keyboard.type(square);
+  check('a Sixel picture drawn in tmux shows in the page', await until(() => red(page)));
+  const glContext = await context({ viewport: { width: 1280, height: 800 } });
+  await glContext.addInitScript(() => localStorage.setItem('hub.renderer', '"webgl"'));  // after the harness's "dom"
+  const glPage = await glContext.newPage();
+  await glPage.goto(`${BASE}/?arg=laptop:alpha`);
+  await until(() => glPage.locator('.pane.focused .xterm-rows, .pane.focused canvas').first().isVisible());
+  await glPage.locator('.pane.focused .xterm').click();
+  await glPage.keyboard.type(square);
+  check('... with the WebGL renderer too', await until(() => red(glPage)));
+  await glContext.close();
+  await page.locator('.pane.focused .xterm').click();
+  await page.keyboard.type('clear\n');
+
   await row(page, 'gamma').locator('.row-main').click();
   check('switch to another place', await until(() => clients('server').includes('gamma')), clients('server').join());
   check("right-click goes to tmux when it uses the mouse (tmux's menu)", await until(() => menuBlocked(page)));

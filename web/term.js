@@ -12,6 +12,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import { ImageAddon } from '@xterm/addon-image';
 import { icon } from './icons.js';
 
 const enc = new TextEncoder();
@@ -106,6 +107,8 @@ export class TermView {
     t.loadAddon(new Unicode11Addon());
     t.unicode.activeVersion = '11';
     t.loadAddon(new WebLinksAddon((e, uri) => window.open(uri, '_blank', 'noopener')));
+    // Pictures (Sixel, and iTerm2's): leaf, img2sixel… Up to four panes and a phone share memory.
+    t.loadAddon(new ImageAddon({ storageLimit: 32 }));
     t.onData(d => {
       if (this.hooks.ctrl() && d.length === 1) { d = ctrlOf(d); this.hooks.ctrlUsed(); }
       this.send(d);

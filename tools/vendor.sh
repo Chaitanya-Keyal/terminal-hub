@@ -7,7 +7,7 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 
 XTERM=(@xterm/xterm@6.0.0 @xterm/addon-fit@0.11.0 @xterm/addon-webgl@0.19.0
-  @xterm/addon-unicode11@0.9.0 @xterm/addon-web-links@0.12.0)
+  @xterm/addon-unicode11@0.9.0 @xterm/addon-web-links@0.12.0 @xterm/addon-image@0.9.0)
 LUCIDE=1.65.0
 # Icons the page uses, then the ones for places and categories (config: icon, category; the
 # page's icon picker; docs/config.md lists them). Any other name shows as text, so an emoji works.

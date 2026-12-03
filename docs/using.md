@@ -75,6 +75,14 @@ can't go to another place: tmux sessions don't move between machines.
 The order is kept on the hub (`~/.config/terminal-hub/order`), so every device shows it; new
 sessions join the end of their group, and a renamed one keeps its place.
 
+## Pictures
+
+Terminals show Sixel pictures from programs that send them through tmux to the page, as
+[leaf](https://leaf.dipxsy.app) does: `leaf open shot.png`, or a Markdown or PDF file with pictures
+in it, shows them at full size, on a phone too. A program that sends Sixel to tmux itself (not
+through it) gets tmux's `SIXEL IMAGE` placeholder: tmux draws those only when it knows the
+terminal's size in pixels, which a browser terminal can't give it.
+
 ## Sending files
 
 Send a photo or any file from your phone (the top bar's ⋯, **Send a file**), or on a desktop drop

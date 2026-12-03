@@ -19,7 +19,8 @@
       "@xterm/addon-fit": ["./web/vendor/types/addon-fit.d.ts"],
       "@xterm/addon-webgl": ["./web/vendor/types/addon-webgl.d.ts"],
       "@xterm/addon-unicode11": ["./web/vendor/types/addon-unicode11.d.ts"],
-      "@xterm/addon-web-links": ["./web/vendor/types/addon-web-links.d.ts"]
+      "@xterm/addon-web-links": ["./web/vendor/types/addon-web-links.d.ts"],
+      "@xterm/addon-image": ["./web/vendor/types/addon-image.d.ts"]
     }
   },
   "include": ["web/*.js", "web/vendor/types/*.d.ts"],
