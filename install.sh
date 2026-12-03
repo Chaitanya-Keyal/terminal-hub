@@ -88,7 +88,7 @@ install -m 755 bin/terminal-hub bin/share bin/hub-state "$BIN/"
 new=$SHARE/assets.new
 rm -rf "$new"
 mkdir -p "$new/vendor"
-cp web/app.js web/term.js web/keys.js web/icons.js web/app.css web/FiraCodeNF.woff2 "$new/"
+cp web/app.js web/term.js web/shape.js web/keys.js web/icons.js web/app.css web/FiraCodeNF.woff2 "$new/"
 cp icons/app-32.png icons/app-192.png icons/app-512.png "$new/"
 cp web/vendor/*.mjs web/vendor/xterm.css "$new/vendor/"
 

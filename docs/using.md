@@ -75,6 +75,14 @@ can't go to another place: tmux sessions don't move between machines.
 The order is kept on the hub (`~/.config/terminal-hub/order`), so every device shows it; new
 sessions join the end of their group, and a renamed one keeps its place.
 
+## Hindi and other Indic scripts
+
+Terminals draw one character cell at a time, which breaks scripts like Devanagari, Bengali or
+Tamil: vowel signs stand apart and conjuncts come undone. The page draws each word of them as the
+browser draws text, over the same cells, so `पता`, `क्ष` and `श्री` read right. Only the word under
+the cursor, and one cut by the end of a line, can still look split. For a whole screen of it, the
+⋯ menu's **Select text** shows the text as plain text.
+
 ## Pictures
 
 Terminals show Sixel pictures from programs that send them through tmux to the page, as

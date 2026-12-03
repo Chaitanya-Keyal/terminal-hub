@@ -13,6 +13,7 @@ import { WebglAddon } from '@xterm/addon-webgl';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { ImageAddon } from '@xterm/addon-image';
+import { shapeIndic } from './shape.js';
 import { icon } from './icons.js';
 
 const enc = new TextEncoder();
@@ -162,6 +163,7 @@ export class TermView {
     if (!this.opened) {
       this.opened = true;
       this.term.open(this.screen);
+      shapeIndic(this.term);  // joiners need an open terminal
       this.touchScroll();
       if (this.hooks.renderer !== 'dom') {
         try {
