@@ -153,6 +153,32 @@ try {
   await glPage.keyboard.type(square);
   check('... with the WebGL renderer too', await until(() => red(glPage)));
   await glContext.close();
+  // At a 125% display scale a cell is 8.8 px wide: asked its size (as leaf asks, through tmux),
+  // the page answers in whole pixels rounded down, so a picture made for it fits in its cells.
+  const scaled = await context({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1.25 });
+  await scaled.addInitScript(() => {
+    const send = WebSocket.prototype.send;
+    /** @type {any} */ (window).__sent = '';
+    WebSocket.prototype.send = function (d) {
+      const b = new Uint8Array(/** @type {ArrayBuffer} */ (d instanceof ArrayBuffer ? d : /** @type {any} */ (d).buffer ?? d));
+      if (b[0] === 48) /** @type {any} */ (window).__sent += new TextDecoder().decode(b.subarray(1));
+      return send.call(this, d);
+    };
+  });
+  const scaledPage = await scaled.newPage();
+  await scaledPage.goto(`${BASE}/?arg=laptop:alpha`);
+  await until(() => scaledPage.locator('.pane.focused .xterm').isVisible());
+  await scaledPage.locator('.pane.focused .xterm').click();
+  await scaledPage.keyboard.type("clear; printf '\\033Ptmux;\\033\\033[16t\\033\\\\'\n");
+  await sleep(500);  // the page's size reaches tmux
+  const [cols, rows] = tmux('laptop', 'display-message', '-p', '-t', '=alpha:', '#{pane_width} #{pane_height}').split(' ').map(Number);
+  const box = await scaledPage.locator('.pane.focused .xterm-screen').evaluate(s => s.getBoundingClientRect().toJSON());
+  const cell = { w: box.width / cols, h: box.height / rows };
+  const want = `\x1b[6;${Math.floor(cell.h)};${Math.floor(cell.w)}t`;
+  check("... and a program asking a cell's size in pixels gets whole ones that fit (here 125%)",
+    (cell.w % 1 !== 0 || cell.h % 1 !== 0) && await until(async () => (await scaledPage.evaluate(() => /** @type {any} */ (window).__sent)).includes(want)),
+    `${JSON.stringify(cell)} ${JSON.stringify(await scaledPage.evaluate(() => /** @type {any} */ (window).__sent.match(/\x1b\[6;[0-9;]*t/g)))}`);
+  await scaled.close();
   await page.locator('.pane.focused .xterm').click();
   await page.keyboard.type('clear\n');
 

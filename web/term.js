@@ -117,6 +117,20 @@ export class TermView {
     t.onBinary(d => this.sendBytes(Uint8Array.from(d, c => c.charCodeAt(0))));
     t.onResize(({ cols, rows }) => this.sendCommand('1', JSON.stringify({ columns: cols, rows })));
     t.parser.registerOscHandler(7766, data => { this.reason = data; return true; });
+    // A program's question "how big is a cell, or the window, in pixels" (CSI 16 t, CSI 14 t; leaf
+    // asks, to size pictures). xterm.js rounds the cell to the nearest pixel, but at a display
+    // scale other than 100% a cell is a fraction (8.8 px at 125%): a picture made for 9 px cells
+    // comes out wider than its cells, and what spills over is never painted over. Rounded down,
+    // a picture always fits.
+    t.parser.registerCsiHandler({ final: 't' }, params => {
+      const what = params[0], screen = t.element?.querySelector('.xterm-screen');
+      if ((what !== 14 && what !== 16) || !screen || !t.cols || !t.rows) return false;
+      const box = screen.getBoundingClientRect();
+      const w = Math.floor(box.width / t.cols), h = Math.floor(box.height / t.rows);
+      if (!w || !h) return false;
+      this.send(what === 16 ? `\x1b[6;${h};${w}t` : `\x1b[4;${h * t.rows};${w * t.cols}t`);
+      return true;
+    });
     // tmux's copy (a mouse drag, with mouse mode on) arrives as OSC 52 "SELECTION;BASE64": put it
     // on the clipboard. A request to read the clipboard ("?") is ignored: it's none of their business.
     t.parser.registerOscHandler(52, data => {
