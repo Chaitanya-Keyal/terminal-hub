@@ -254,6 +254,19 @@ try {
   check('... still attached, not "ended"', clients('laptop').includes('trip-plans') && (await page.locator('#panes .pane').count()) === 1
     && !(await page.locator('#toast').textContent()).includes('ended'));
   check('... and in its place in the order', await until(() => order().includes('laptop:beta\tlaptop:trip-plans')), JSON.stringify(order()));
+  // Another session once had the same name (each new "shell" is renamed in turn): the pane follows
+  // the session it shows, not the first one that had the name.
+  tmux('laptop', 'new-session', '-d', '-s', 'decoy');
+  tmux('laptop', 'set-option', '-t', '=decoy:', '@hub-was', 'trip-plans');
+  await until(async () => (await names(page)).includes('decoy'));
+  tmux('laptop', 'set-option', '-t', '=trip-plans:', '@hub-was', 'trip-plans alpha');
+  tmux('laptop', 'rename-session', '-t', '=trip-plans', 'zz-trips');
+  check('... the right one, when another session had that name too', await until(() => page.url().endsWith('?arg=laptop:zz-trips'))
+    && !(await row(page, 'decoy').evaluate(el => el.classList.contains('focused') || el.classList.contains('open'))), page.url());
+  tmux('laptop', 'kill-session', '-t', '=decoy');
+  tmux('laptop', 'set-option', '-t', '=zz-trips:', '@hub-was', 'zz-trips trip-plans alpha');
+  tmux('laptop', 'rename-session', '-t', '=zz-trips', 'trip-plans');
+  await until(async () => page.url().endsWith('?arg=laptop:trip-plans') && (await names(page)).join() === 'beta,trip-plans,gamma');
   // "Name after": the title hook keeps the conversation's name in @hub-agent (set by hand here), and
   // `terminal-hub --name` runs the place's hub-state.
   mkdirSync(join(hub.home, 'home-laptop/.local/bin'), { recursive: true });

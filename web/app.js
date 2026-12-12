@@ -15,7 +15,7 @@ const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/;  // as terminal-hub's: no l
 const APP = document.title;
 const STATUS = { working: 'Working', waiting: 'Needs you', done: 'Done' };
 
-/** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, cwd?: string, was?: string[], agent?: string, starting?: boolean}} Session */
+/** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, cwd?: string, was?: string[], agent?: string, id?: string, starting?: boolean}} Session */
 /** @typedef {{key: string, label: string, colour: string, icon?: string, state: 'ok' | 'locked' | 'unreachable' | 'pending', sessions: Session[]}} Place */
 /** @typedef {{key: string, label: string, icon?: string, editable?: boolean}} Category */
 /** @typedef {{p: Place, s: Session}} Item */
@@ -1323,7 +1323,9 @@ function closeMenu() {
 }
 
 // Sessions named after their agent's conversation (hub-state) were renamed outside the page: what
-// knew one by an earlier name (in its @hub-was) follows it.
+// knew one by an earlier name (in its @hub-was) follows it. Several can have had the same name (each
+// new "shell" renamed in turn), so it's the one with the id tmux gave it (in the list before this
+// one), or with no id known, the only one that had that name.
 /** @param {Place[] | null} places */
 function followRenames(places) {
   const known = new Set([...views.keys(), ...S.panes, ...S.recent, ...starting.keys(), ...S.trusted, ...Object.keys(S.seen)]);
@@ -1331,7 +1333,8 @@ function followRenames(places) {
   for (const t of known) {
     const p = places?.find(x => x.key === keyOf(t)), name = nameOf(t);
     if (!p || p.state !== 'ok' || p.sessions.some(s => s.name === name)) continue;
-    const s = p.sessions.find(x => x.was?.includes(name));
+    const id = sessionOf(t)?.id, had = p.sessions.filter(x => x.was?.includes(name));
+    const s = id ? had.find(x => x.id === id) : had.length === 1 ? had[0] : undefined;
     if (s) renamed(t, `${p.key}:${s.name}`, true);
   }
 }

@@ -92,7 +92,7 @@ ORDER_RE=$'^[cp]:[A-Za-z0-9_-]{1,32}\t'
 LIST_SSH=(-o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o "ControlPath=$RUN/ssh-%C"
   -o ControlPersist=60)
 # Tab-separated. `read` merges empty fields, so the ones that can be empty start with "=".
-FMT=$'#{session_name}\t#{session_windows}\t#{session_attached}\t#{prefix}\t#{session_path}\t=#{@hub-category}\t=#{@hub-state}\t=#{@hub-state-at}\t=#{pane_current_path}\t=#{@hub-was}\t=#{@hub-agent}'
+FMT=$'#{session_name}\t#{session_windows}\t#{session_attached}\t#{prefix}\t#{session_path}\t=#{@hub-category}\t=#{@hub-state}\t=#{@hub-state-at}\t=#{pane_current_path}\t=#{@hub-was}\t=#{@hub-agent}\t#{session_id}'
 
 # list I: place I's sessions, one FMT line each.
 # No tmux server means no sessions, not an error, hence the `exit 0`s. Returns 2 when ssh was
@@ -148,28 +148,35 @@ category_of() {
 }
 
 # order_follow I: sessions in place I that were named after their agent (hub-state title) take
-# the place their earlier name (@hub-was) had in the order.
+# the place their earlier name (@hub-was) had in the order. Not while a session still has that
+# name, nor when two claim it (each new "shell" is renamed in turn): which it was can't be told.
 order_follow() {
   local name was old entries
+  local -A pick=() claims=() now=()
   [[ -f $ORDER ]] || return 0
+  entries=$(tr '\t' '\n' <"$ORDER")
+  while IFS=$'\t' read -r name _; do [[ -n $name ]] && now[$name]=1; done <"$TMPD/$1"
   while IFS=$'\t' read -r name _ _ _ _ _ _ _ _ was _; do
     was=${was#=}
     [[ -n $was && -n $name ]] || continue
-    entries=$(tr '\t' '\n' <"$ORDER")
     grep -qxF -- "${KEY[$1]}:$name" <<<"$entries" && continue
     for old in $was; do
-      if [[ $old =~ $NAME_RE ]] && grep -qxF -- "${KEY[$1]}:$old" <<<"$entries"; then
-        order_rename "${KEY[$1]}:$old" "${KEY[$1]}:$name"
+      if [[ $old =~ $NAME_RE && -z ${now[$old]:-} ]] && grep -qxF -- "${KEY[$1]}:$old" <<<"$entries"; then
+        pick[$name]=$old claims[$old]=$((${claims[$old]:-0} + 1))
         break
       fi
     done
   done <"$TMPD/$1"
+  for name in "${!pick[@]}"; do
+    ((claims[${pick[$name]}] == 1)) && order_rename "${KEY[$1]}:${pick[$name]}" "${KEY[$1]}:$name"
+  done
+  return 0
 }
 
 # The page's list: the categories, then each place (all, or the indexes given) and its sessions.
 # With LIST=0 (--config), places come without sessions and with the state "pending".
 cmd_list() {
-  local i c st name win att prefix path cat state at cwd was agent CAT line want=("$@")
+  local i c st name win att prefix path cat state at cwd was agent id CAT line want=("$@")
   ((${#want[@]})) || want=("${!KEY[@]}")
   if ((LIST)); then
     list_all "${want[@]}"
@@ -187,11 +194,12 @@ cmd_list() {
     ((LIST)) && case $(<"$TMPD/$i.rc") in 0) st=ok ;; 2) st=locked ;; *) st=unreachable ;; esac
     printf 'place\t%s\t%s\t%s\t%s\t%s\n' "${KEY[i]}" "${LABEL[i]}" "${COLOUR[i]}" "$st" "${ICON[${KEY[i]}]:-}"
     ((LIST)) || continue
-    while IFS=$'\t' read -r name win att prefix path cat state at cwd was agent; do
+    while IFS=$'\t' read -r name win att prefix path cat state at cwd was agent id; do
       [[ -n $name ]] || continue
       category_of "$i" "$name" "$path" "${cat#=}"
-      printf 'session\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${KEY[i]}" "$name" "$win" "$att" "${state#=}" "${at#=}" \
-        "$prefix" "$CAT" "$path" "${cwd#=}" "${was#=}" "${agent#=}"
+      [[ $id =~ ^\$[0-9]+$ ]] || id=''  # tmux's id for it: it survives a rename
+      printf 'session\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${KEY[i]}" "$name" "$win" "$att" "${state#=}" "${at#=}" \
+        "$prefix" "$CAT" "$path" "${cwd#=}" "${was#=}" "${agent#=}" "$id"
     done <"$TMPD/$i"
   done
   ((LIST)) && rm -rf "$TMPD"

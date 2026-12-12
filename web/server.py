@@ -90,6 +90,7 @@ def parse(out):
                 "cwd": f[10] if len(f) > 10 else "",  # the one its shell is in now
                 "was": f[11].split()[:5] if len(f) > 11 else [],  # earlier names (named after its agent)
                 "agent": f[12][:80] if len(f) > 12 else "",  # its agent's conversation name
+                "id": f[13][:12] if len(f) > 13 else "",  # tmux's id for it ($7): it survives a rename
             })
     return categories, places, orders
 
