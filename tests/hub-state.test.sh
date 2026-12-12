@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for bin/hub-state: feeds it hook events shaped like Claude Code's and checks the mark it
+# Tests for bin/hub-state: feeds it hook events shaped like Claude Code's (and Codex's) and checks the mark it
 # leaves on a tmux session (a private tmux server, found through $TMUX as inside a real pane).
 set -u
 cd "$(dirname "$0")/.." || exit 1
@@ -60,15 +60,17 @@ check "an event it doesn't know changes nothing" waiting/main
 # its events aren't the session's. Fake Claude Code processes: bash under the name claude, N deep,
 # started by tmux, so no real Claude Code (one running these tests, say) is above them.
 ln -s "$(command -v bash)" "$dir/claude"
+ln -s "$(command -v bash)" "$dir/codex"
 cat >"$dir/run-hook" <<'EOF'
-if (($1 > 1)); then "$0" "${BASH_SOURCE[0]}" $(($1 - 1)) "$2"; else printf %s "$2" | bin/hub-state hook; fi
+if (($1 > 1)); then "$0" "${BASH_SOURCE[0]}" $(($1 - 1)) "$2" "$3"; else printf %s "$2" | bin/hub-state hook "$3"; fi
 EOF
-# inside N EVENT [SESSION]: the event from N nested Claude Code processes (run-shell targets a
-# session of its own: it leaves its pane in view mode, where the dialogs below can't be typed)
+# inside N EVENT [SESSION] [KIND]: the event from N nested Claude Code (or KIND) processes
+# (run-shell targets a session of its own: it leaves its pane in view mode, where the dialogs
+# below can't be typed)
 tmux new-session -d -s run-shell
 inside() {
   tmux run-shell -t run-shell "cd '$PWD' && env TMUX='$TMUX' TMUX_PANE='$TMUX_PANE' XDG_STATE_HOME='$XDG_STATE_HOME' \
-    HUB_STATE_BOOT=boot-1 '$dir/claude' '$dir/run-hook' $1 '{\"session_id\":\"${3:-s}\",\"hook_event_name\":\"$2\"}' >/dev/null 2>&1"
+    HUB_STATE_BOOT=boot-1 '$dir/${4:-claude}' '$dir/run-hook' $1 '{\"session_id\":\"${3:-s}\",\"hook_event_name\":\"$2\"}' ${4:-claude} >/dev/null 2>&1"
 }
 bin/hub-state working
 inside 2 PermissionRequest;       check "a nested Claude Code asking: ignored" working/
@@ -76,6 +78,9 @@ inside 2 Stop nested;             check "a nested Claude Code ending its turn: i
 if [[ $(opt @hub-resume) != *nested* ]]; then pass "a nested conversation isn't the one to resume"
 else fail "a nested conversation became the one to resume"; fi
 inside 1 Stop;                    check "the session's own Claude Code still counts" done/
+bin/hub-state working
+inside 2 Stop cx-nested codex;    check "a nested Codex (codex exec) ending its turn: ignored" working/
+inside 1 Stop cx-own codex;       check "the session's own Codex still counts" done/
 tmux kill-session -t run-shell
 
 # The watch, for what no hook reports: each prompt and each permission dialog starts one.
@@ -123,6 +128,26 @@ expect "saying no and what to do instead: working" working/
 ev Stop
 stopped
 sleep 1.5;                        check "after the turn, nothing is watched" done/
+
+# Codex's hooks: much the same events, its fields in its order, and a hook for being stopped.
+# cev EVENT [AGENT] [MORE-JSON]
+cev() {
+  printf '{"session_id":"019a-cx","turn_id":"1",%s"transcript_path":null,"cwd":"/x","hook_event_name":"%s","model":"m","permission_mode":"default"%s}' \
+    "${2:+\"agent_id\":\"$2\",\"agent_type\":\"worker\",}" "$1" "${3:-}" | bin/hub-state hook codex
+}
+bin/hub-state clear
+cev UserPromptSubmit;             check "Codex: a prompt: working" working/
+cev PermissionRequest '' "$T";    check "Codex: an approval: waiting" waiting/main
+cev PostToolUse sub1 "$T";        check "Codex: a subagent's tool doesn't end the wait" waiting/main
+cev PostToolUse '' "$T";          check "Codex: its tool: working again" working/
+cev Stop;                         check "Codex: the turn ends: done" done/
+cev UserPromptSubmit
+cev Interrupt;                    check "Codex: stopped with Esc: no mark" /
+if [[ $(opt @hub-resume) == 'codex 019a-cx' ]]; then pass "Codex: the conversation to resume"; else fail "Codex resumes '$(opt @hub-resume)'"; fi
+cev SessionEnd;                   check "Codex: it exits: no mark" /
+if [[ -z $(opt @hub-resume) ]]; then pass "Codex: it exits: nothing to resume"; else fail "Codex still resumes $(opt @hub-resume)"; fi
+printf '{"hook_event_name":"Stop"}' | bin/hub-state hook gemini
+check "an agent it doesn't know: ignored" /
 
 # Remembering the sessions, and bringing them back after a restart.
 saved="$dir/state/terminal-hub/sessions"
@@ -182,6 +207,13 @@ tmux kill-session -t =agent
 HUB_STATE_BOOT=boot-3 bin/hub-state restore
 if [[ $(tmux ls -F '#S' | sort | tr '\n' ' ') == 'agent t ' ]]; then pass "sessions ended on purpose stay ended; the rest come back"
 else fail "after the next restart: $(tmux ls -F '#S' | tr '\n' ' ')"; fi
+tmux new-session -d -s cdx -c "$dir/work"
+TMUX_PANE=$(tmux display-message -p -t =cdx: '#{pane_id}') HUB_STATE_BOOT=boot-3 bin/hub-state resume codex 019a-77
+tmux kill-session -t =cdx
+HUB_STATE_BOOT=boot-3c bin/hub-state restore
+if tmux capture-pane -p -t =cdx: | grep -qF 'codex resume 019a-77'; then pass "a Codex session comes back with codex resume typed"
+else fail "the Codex session shows: $(tmux capture-pane -p -t =cdx: 2>&1)"; fi
+tmux kill-session -t =cdx
 
 # shellcheck disable=SC2016  # on purpose: code that would run if the list were run as code
 printf 'boot\told\nsession\t$(touch %s)\t/\t-\t-\nsession\tbad1\t/tmp\t-\tclaude ;touch %s\nsession\t-x\t/tmp\t-\t-\n' \
@@ -244,6 +276,36 @@ if tmux has-session -t =ship-it 2>/dev/null; then pass "OpenCode's name, without
 retitle ship-it 'OC | $(touch '"$dir"'/pwned) `id` ; rm -rf /'
 if [[ ! -e $dir/pwned ]] && tmux ls -F '#S' | grep -qx 'touch-[a-z0-9-]*'; then pass "a hostile title is only a name"; else fail "a hostile title: $(names), pwned: $([[ -e $dir/pwned ]] && echo yes)"; fi
 tmux kill-session -t "=$(tmux ls -F '#S' | grep -x 'touch-[a-z0-9-]*')"
+# Codex: "NAME | project", a spinner in front while it works, "[ ! ] Action Required | ..." while
+# it waits for you. (The fake Codex: bash under that name.)
+tmux new-session -d -s cx1 "'$dir/codex' --norc --noprofile"
+retitle cx1 'terminal-hub'
+if [[ $(names) == *' cx1 '* && -z $(o cx1 @hub-agent) ]]; then pass "Codex: no name yet (the project alone)"; else fail "Codex, project only: $(names)"; fi
+retitle cx1 '⠸ Fix the build | terminal-hub'
+if [[ $(names) == *' cx1 '* ]]; then pass "Codex: a spinner title names nothing"; else fail "Codex renamed from a spinner: $(names)"; fi
+retitle cx1 'Fix the build | terminal-hub'
+if tmux has-session -t =fix-the-build 2>/dev/null && [[ $(o fix-the-build @hub-agent) == 'Fix the build' ]]; then pass "Codex: its name, without the project"
+else fail "Codex naming: $(names), agent '$(o fix-the-build @hub-agent 2>&1)'"; fi
+retitle fix-the-build 'A name with | a bar in it, cut at forty-eigh... | terminal-hub'
+cs=$(tmux ls -F '#S' | grep -x 'a-name-with[a-z0-9-]*')
+if [[ -n $cs && $(o "$cs" @hub-agent) == 'A name with | a bar in it, cut at forty-eigh' ]]
+then pass "Codex: a bar in the name stays, its three dots go"; else fail "Codex, long name: $(names)"; fi
+st() { o "$cs" @hub-state; }
+tmux set-option -t "=$cs:" @hub-state working
+retitle "$cs" '[ ! ] Action Required | A name | terminal-hub'
+if [[ $(st)/$(o "$cs" @hub-wait) == waiting/ ]]; then pass "Codex: its title asks: waiting"; else fail "Codex asking: $(st)"; fi
+if tmux has-session -t "=$cs" 2>/dev/null; then pass "Codex: that title names nothing"; else fail "Codex renamed from Action Required: $(names)"; fi
+retitle "$cs" '⠹ A name | terminal-hub'
+if [[ $(st) == working ]]; then pass "Codex: answered, working again"; else fail "Codex answered: $(st)"; fi
+tmux send-keys -t "=$cs:" "clear; printf '  Working (3s • esc to interrupt)\n'" Enter
+sleep 0.3
+retitle "$cs" 'A name with | a bar in it, cut at forty-eigh... | terminal-hub'
+if [[ $(st) == working ]]; then pass "Codex: a plain title while it says Working: still working"; else fail "Codex, working with no spinner: $(st)"; fi
+tmux send-keys -t "=$cs:" clear Enter
+sleep 0.3
+retitle "$cs" 'A name with | a bar in it, cut at forty-eigh... | terminal-hub'
+if [[ $(st) == "done" ]]; then pass "Codex: a plain title with the turn over and no Stop (an error): done"; else fail "Codex after an error: $(st)"; fi
+tmux kill-session -t "=$cs"
 tmux new-session -d -s sh1 -- bash --norc --noprofile
 retitle sh1 '✳ Not an agent'
 if tmux has-session -t =sh1 2>/dev/null; then pass "a shell's title with a mark: not an agent's"; else fail "a shell was renamed: $(names)"; fi
@@ -251,7 +313,7 @@ tmux kill-session -t =sh1
 tmux split-window -d -t =a-rather-long-conversation: "'$dir/claude' --norc --noprofile"
 retitle a-rather-long-conversation '✳ From the other pane' 1
 if tmux has-session -t =a-rather-long-conversation 2>/dev/null; then pass "a pane you're not in doesn't name the session"; else fail "the other pane renamed it: $(names)"; fi
-if [[ $(bin/hub-state name =t: 2>&1; echo "rc=$?") == *'no Claude Code or OpenCode'*rc=1 ]]; then pass "name with no agent: says so, fails"
+if [[ $(bin/hub-state name =t: 2>&1; echo "rc=$?") == *'no Claude Code, OpenCode or Codex'*rc=1 ]]; then pass "name with no agent: says so, fails"
 else fail "name with no agent: $(bin/hub-state name =t: 2>&1)"; fi
 
 tmux rename-session -t =a-rather-long-conversation: kept && bin/hub-state renamed "$(o kept session_id)"
@@ -275,6 +337,16 @@ if "${H[@]}" has-session -t =hooked-up 2>/dev/null; then pass "the tmux settings
 "${H[@]}" rename-session -t =hooked-up by-hand
 for _ in $(seq 20); do [[ $("${H[@]}" display-message -p -t =by-hand: '#{@hub-keep-name}') == 1 ]] && break; sleep 0.1; done
 if [[ $("${H[@]}" display-message -p -t =by-hand: '#{@hub-keep-name}') == 1 ]]; then pass "and mark a rename by hand"; else fail "the rename hook didn't mark it"; fi
+"${H[@]}" new-session -d -s x2 "'$dir/codex' --norc --noprofile"
+"${H[@]}" set-option -t =x2: @hub-state working
+# until3 SESSION FORMAT VALUE: wait (2 s at most) for SESSION's FORMAT to be VALUE
+until3() { for _ in $(seq 20); do [[ $("${H[@]}" display-message -p -t "=$1:" "$2" 2>/dev/null) == "$3" ]] && return; sleep 0.1; done; return 1; }
+"${H[@]}" select-pane -t =x2: -T '[ ! ] Action Required | Codex hooked | p'
+if until3 x2 '#{@hub-state}' waiting; then pass "the tmux settings pass Codex's Action Required on"; else fail "no wait from Codex's title"; fi
+"${H[@]}" select-pane -t =x2: -T '⠋ Codex hooked | p'
+if until3 x2 '#{@hub-state}' working; then pass "and its spinner, to end the wait"; else fail "no working from Codex's spinner"; fi
+"${H[@]}" select-pane -t =x2: -T 'Codex hooked | p'
+if until3 codex-hooked '#{session_name}' codex-hooked; then pass "and its plain title, to name the session"; else fail "no Codex name: $("${H[@]}" ls -F '#S')"; fi
 "${H[@]}" kill-server
 
 if env -u TMUX -u TMUX_PANE bin/hub-state hook <<<'{}'; then pass "outside tmux: does nothing"; else fail "outside tmux: failed"; fi

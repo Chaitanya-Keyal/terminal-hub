@@ -4,10 +4,10 @@ Every tmux session on your machines, in one web page that works on a phone and o
 
 terminal-hub lists the tmux sessions of every machine you give it (this one, others over ssh,
 other users on either) and opens any of them in a real terminal: side by side on a desktop, one
-at a time with a key bar on a phone. Coding agents (Claude Code, OpenCode) get a dot that says
-whether they're working, waiting for you, or done. It runs on one machine, you reach it privately
-(over your tailnet, say), and there's nothing to build: plain JavaScript, a few bash scripts and
-a small Python server around [ttyd](https://github.com/tsl0922/ttyd) and
+at a time with a key bar on a phone. Coding agents (Claude Code, OpenCode, Codex) get a dot that
+says whether they're working, waiting for you, or done. It runs on one machine, you reach it
+privately (over your tailnet, say), and there's nothing to build: plain JavaScript, a few bash
+scripts and a small Python server around [ttyd](https://github.com/tsl0922/ttyd) and
 [xterm.js](https://xtermjs.org).
 
 ![Two phones: the list of sessions on three machines with status dots, and a session in vim with the key bar](docs/screenshot.png)
@@ -56,7 +56,7 @@ authenticates, like `tailscale serve`, never on an open port.
   tmux settings, updating, troubleshooting
 - [Config](docs/config.md): places, icons, categories, app settings
 - [Using it](docs/using.md): desktop and phone, sending files, notifications, links, `share`
-- [Agent status](docs/agents.md): the dots, Claude Code, OpenCode, your own scripts
+- [Agent status](docs/agents.md): the dots, Claude Code, OpenCode, Codex, your own scripts
 - [How it works](docs/development.md): the pieces, security, and working on it
 
 ## Credits

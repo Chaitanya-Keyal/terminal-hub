@@ -1157,7 +1157,7 @@ function sessionMenu(t, at) {
         return '';
       }), 'danger'));
 
-    // Named after the Claude Code or OpenCode conversation in it, now and as that changes.
+    // Named after the Claude Code, OpenCode or Codex conversation in it, now and as that changes.
     const agent = sessionOf(t)?.agent ?? '';
     const nameAfter = async () => {
       closeMenu();

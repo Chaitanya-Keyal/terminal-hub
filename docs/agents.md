@@ -61,10 +61,35 @@ The dot is working while one of the window's tabs is busy, waiting when one asks
 or a question, done when they finish, and cleared when you stop one with Esc or close OpenCode.
 It also notes the conversation on screen, for `opencode --session ID` after a restart.
 
+## Codex
+
+Add the hooks in [integrations/codex.json](../integrations/codex.json) to `~/.codex/hooks.json`,
+as for Claude Code (this makes the file if you have none, and keeps hooks you have):
+
+```sh
+[ -f ~/.codex/hooks.json ] || echo '{}' > ~/.codex/hooks.json
+jq --slurpfile h integrations/codex.json \
+  '.hooks = ((.hooks // {}) as $old | reduce ($h[0].hooks | to_entries[]) as $e
+     ($old; .[$e.key] = ((.[$e.key] // []) + $e.value | unique)))' \
+  ~/.codex/hooks.json > hooks.tmp && cat hooks.tmp > ~/.codex/hooks.json && rm hooks.tmp
+```
+
+Codex runs new hooks only once you trust them: the next time it starts it says **Hooks need
+review**; pick **Trust all and continue** (or look them over in **Review hooks**, or later in
+`/hooks`).
+
+The dot is working when you send a message, waiting when Codex asks you something (an approval
+or a question), done when the turn ends (on an error too), and cleared when you stop it with Esc
+or it exits. The hooks also note the conversation, so after a restart the session comes back with
+`codex resume ID` typed in. Codex's terminal title says when it's waiting for you and when it's
+working again, so the hub's tmux settings ([install.md](install.md#tmux-settings)) are needed for
+those, and they keep its spinner (ten title changes a second) from costing anything. Codex
+started by Codex (`codex exec` from its shell) is ignored, as with Claude Code.
+
 ## Session names
 
-Claude Code and OpenCode show the conversation's name in the terminal title: the one you gave it
-(`/rename` in Claude Code), or the topic they picked. The hub can name the session after it:
+Claude Code, OpenCode and Codex show the conversation's name in the terminal title: the one you
+gave it (`/rename`), or the topic they picked. The hub can name the session after it:
 
 - **Name after** in a session's ⋯ renames it once, as a session name (`Fix the login page` becomes
   `fix-the-login-page`, with a `-2` if that's taken), and from then on it follows the conversation.

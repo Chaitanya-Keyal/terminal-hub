@@ -4,7 +4,7 @@
 
 Click a session to open it. Shift+click, or the split button that appears on hover, opens it in a
 new pane beside the others (up to four). The ⋯ button next to a session, or a right-click on it,
-renames it (or names it after the Claude Code or OpenCode conversation in it:
+renames it (or names it after the Claude Code, OpenCode or Codex conversation in it:
 [agents.md](agents.md#session-names)), moves it to another category, kills it (after asking), shows its text to select
 (see Phone, below), and for an open session sends a file. Drag sessions to reorder them or move them between groups (see Order, below).
 Click a group's name to collapse it (a collapsed one still shows a session that needs you). Press +
@@ -121,8 +121,9 @@ one on place KEY.
 
 When a machine restarts, its sessions come back (with the hub's tmux settings, see
 [install.md](install.md#tmux-settings)): same name, folder and category, each a fresh shell. One
-that was running Claude Code or OpenCode has the command to pick that conversation up typed at
-its prompt, `claude --resume ID` or `opencode --session ID`; press Enter to run it, or clear it.
+that was running Claude Code, OpenCode or Codex has the command to pick that conversation up typed
+at its prompt, `claude --resume ID`, `opencode --session ID` or `codex resume ID`; press Enter to
+run it, or clear it.
 Nothing starts by itself. Sessions you ended stay ended, and other windows in a session don't come
 back, only its first.
 

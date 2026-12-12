@@ -12,7 +12,7 @@
 #   terminal-hub --config      the same without listing sessions (no network: just the config)
 #   terminal-hub --unlock KEY  ask once for the passphrase of place KEY's ssh key
 #   terminal-hub --rename KEY:NAME NEW   rename a session (the page's session menu runs this)
-#   terminal-hub --name KEY:NAME         name a session after the Claude Code or OpenCode
+#   terminal-hub --name KEY:NAME         name a session after the Claude Code, OpenCode or Codex
 #                              conversation in it, now and as it changes (hub-state name)
 #   terminal-hub --kill KEY:NAME         end a session and everything running in it
 #   terminal-hub --category KEY:NAME CAT put a session in category CAT (- for none)
@@ -312,7 +312,7 @@ cmd_name() {
   session "${1:-}"
   [[ $NAME =~ $NAME_RE ]] || answer 1 "rename it first: $NAME_RULE"
   out=$(in_place "$I" "sh -c '\"\$HOME/.local/bin/hub-state\" name =$NAME:'" 2>&1) ||
-    answer 1 "${out:-no Claude Code or OpenCode conversation name here}"
+    answer 1 "${out:-no Claude Code, OpenCode or Codex conversation name here}"
   [[ $out =~ $NAME_RE ]] || answer 1 "${out:-failed}"
   [[ $out == "$NAME" ]] || order_rename "${KEY[I]}:$NAME" "${KEY[I]}:$out"
   answer 0 "$out"
