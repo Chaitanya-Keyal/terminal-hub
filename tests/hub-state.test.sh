@@ -156,6 +156,13 @@ if [[ $(opt @hub-resume) == 'claude s' ]]; then pass "a prompt records the conve
 if grep -qx $'session\tt\t[^\t]*\t.\tclaude s' "$saved"; then pass "a new conversation is saved at once"; else fail "not saved: $(cat "$saved")"; fi
 ev SessionEnd
 if [[ -z $(opt @hub-resume) ]]; then pass "the conversation ends: nothing to resume"; else fail "still resumes $(opt @hub-resume)"; fi
+CCP=1 ev UserPromptSubmit
+if [[ $(opt @hub-resume) == 'ccp s' ]]; then pass "Claude Code started by ccp resumes with ccp"; else fail "ccp's conversation: '$(opt @hub-resume)'"; fi
+CCP=1 ev SessionEnd
+if [[ -z $(opt @hub-resume) ]]; then pass "and ends like Claude Code's"; else fail "ccp's still resumes $(opt @hub-resume)"; fi
+CCP=1 cev UserPromptSubmit
+if [[ $(opt @hub-resume) == codex* ]]; then pass "CCP=1 doesn't touch Codex"; else fail "Codex under CCP=1 resumes '$(opt @hub-resume)'"; fi
+cev SessionEnd
 
 mkdir -p "$dir/work"
 # Plain shells, not yours: your startup files might change folder or print things.
@@ -214,6 +221,13 @@ HUB_STATE_BOOT=boot-3c bin/hub-state restore
 if tmux capture-pane -p -t =cdx: | grep -qF 'codex resume 019a-77'; then pass "a Codex session comes back with codex resume typed"
 else fail "the Codex session shows: $(tmux capture-pane -p -t =cdx: 2>&1)"; fi
 tmux kill-session -t =cdx
+tmux new-session -d -s ccp1 -c "$dir/work"
+TMUX_PANE=$(tmux display-message -p -t =ccp1: '#{pane_id}') HUB_STATE_BOOT=boot-3c bin/hub-state resume ccp abc-9
+tmux kill-session -t =ccp1
+HUB_STATE_BOOT=boot-3d bin/hub-state restore
+if tmux capture-pane -p -t =ccp1: | grep -qF 'ccp --resume abc-9'; then pass "a ccp session comes back with ccp --resume typed"
+else fail "the ccp session shows: $(tmux capture-pane -p -t =ccp1: 2>&1)"; fi
+tmux kill-session -t =ccp1
 
 # shellcheck disable=SC2016  # on purpose: code that would run if the list were run as code
 printf 'boot\told\nsession\t$(touch %s)\t/\t-\t-\nsession\tbad1\t/tmp\t-\tclaude ;touch %s\nsession\t-x\t/tmp\t-\t-\n' \
