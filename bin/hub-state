@@ -5,7 +5,7 @@
 #   hub-state working|waiting|done|clear   set the mark (from a script, or another agent's hooks)
 #   hub-state hook [codex]                 what Claude Code's (or Codex's) hooks run: it reads the
 #                                          hook's event on stdin and picks the mark (integrations/)
-#   hub-state resume claude|ccp|opencode|codex ID
+#   hub-state resume claude|opencode|codex ID
 #                                          the agent conversation this session would resume
 #   hub-state save                         remember this machine's sessions (the hub's tmux
 #                                          settings run it whenever a session starts, ends or
@@ -29,7 +29,7 @@
 
 # Session names the hub opens (as in terminal-hub), and conversation ids the agents give.
 NAME_RE='^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$'
-RESUME_RE='^(claude|ccp|opencode|codex) ([A-Za-z0-9_-]{1,80})$'
+RESUME_RE='^(claude|opencode|codex) ([A-Za-z0-9_-]{1,80})$'
 STATE_DIR=${XDG_STATE_HOME:-$HOME/.local/state}/terminal-hub
 SAVED=$STATE_DIR/sessions
 
@@ -99,7 +99,6 @@ restore_list() {
       [[ ${typed[i + 1]} =~ $RESUME_RE ]]
       case ${BASH_REMATCH[1]} in
         claude) cmd="claude --resume ${BASH_REMATCH[2]}" ;;
-        ccp) cmd="ccp --resume ${BASH_REMATCH[2]}" ;;
         opencode) cmd="opencode --session ${BASH_REMATCH[2]}" ;;
         codex) cmd="codex resume ${BASH_REMATCH[2]}" ;;
       esac
@@ -376,9 +375,7 @@ hook() {
     codex:Interrupt | *:SessionEnd) clear_mark ;;
   esac
   # Then the conversation to resume after a restart (it changes with /clear or /new, and goes
-  # when it ends): saving it may wait for a restore in progress, so the mark comes first. Claude
-  # Code started by ccp (cc-with-proxy, which sets CCP=1) resumes with ccp, to keep its models.
-  [[ $kind == claude && ${CCP:-} == 1 ]] && kind=ccp
+  # when it ends): saving it may wait for a restore in progress, so the mark comes first.
   if [[ $event == SessionEnd ]]; then remember "$kind"
   elif [[ -n $event && -n $id ]]; then remember "$kind" "$id"; fi
 }
@@ -387,9 +384,9 @@ case ${1:-} in
   working | waiting | done) mark "$1" ;;
   clear) clear_mark ;;
   hook) [[ ${2:-claude} =~ ^(claude|codex)$ ]] && hook "${2:-claude}" ;;
-  resume) [[ ${2:-} =~ ^(claude|ccp|opencode|codex)$ ]] && remember "$2" "${3:-}" ;;
+  resume) [[ ${2:-} =~ ^(claude|opencode|codex)$ ]] && remember "$2" "${3:-}" ;;
   watch) watch "${2:-}" "${3:-}" ;;  # started by hook
-  *) echo "usage: hub-state working|waiting|done|clear|save|restore, hub-state resume claude|ccp|opencode|codex [ID]," \
+  *) echo "usage: hub-state working|waiting|done|clear|save|restore, hub-state resume claude|opencode|codex [ID]," \
        "hub-state name SESSION, or hub-state hook [codex] (see integrations/)" >&2; exit 2 ;;
 esac
 exit 0

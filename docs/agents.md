@@ -37,9 +37,7 @@ Every hook runs `~/.local/bin/hub-state hook`, which reads the event and sets th
 - cleared when you stop Claude (Esc, or no to a permission) or it exits.
 
 They also note the conversation, so after a restart the session comes back with
-`claude --resume ID` typed in ([using.md](using.md#after-a-restart)). Claude Code started by
-[`ccp`](https://github.com/Chaitanya-Keyal/cc-with-proxy) comes back with `ccp --resume ID`
-instead, so a conversation on one of its models keeps them.
+`claude --resume ID` typed in ([using.md](using.md#after-a-restart)).
 
 Claude Code has no hooks for answering a prompt or for stopping, so during a turn `hub-state`
 watches for those in the background: the prompt closing on screen, and the interruption in
