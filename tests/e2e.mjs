@@ -347,6 +347,8 @@ stty -echo -icanon; exec cat -v\n`);
   await row(page, 'my notes').hover();
   await row(page, 'my notes').locator('.row-more').click();
   await page.locator('.menu .menu-item', { hasText: 'Rename' }).click();
+  const edge = async sel => { const b = await page.locator(sel).boundingBox(); return b ? b.x + b.width : NaN; };
+  check('the rename button stays inside its box', (await edge('.menu .btn')) < (await edge('.menu')), `${await edge('.menu .btn')} ${await edge('.menu')}`);
   check('rename suggests a name the hub can open', (await page.locator('.menu .create-input').inputValue()) === 'my-notes');
   await page.locator('.menu .create-input').fill('notes');
   await page.keyboard.press('Enter');

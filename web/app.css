@@ -399,7 +399,8 @@ kbd .icon { width: 12px; height: 12px; }
 .menu-item > span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-item.current > .icon:last-child { color: var(--accent); }
 .menu-item.danger:hover { background: rgba(255, 123, 114, .12); }
-.menu-form { display: grid; gap: 8px; padding: 4px; }
+.menu-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 4px; }
+.menu-form > .create-error:empty { display: none; }  /* or its gap would show */
 .menu-form .menu-actions { padding: 2px 0 0; }
 /* The icon picker: a scrolling grid of the place and category icons. */
 .icon-grid {
