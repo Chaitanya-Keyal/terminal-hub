@@ -24,13 +24,16 @@
 #                              page's "Send a file", through server.py)
 #   terminal-hub --capture KEY:NAME   print a session's text: the screen and up to 2000 lines of
 #                              history (the page's "Select text", through server.py)
+#   terminal-hub --status      open the status page: its commands, side by side in one terminal
+#                              on the first place. They stop when nothing shows it any more
+#   terminal-hub --set-status [COMMAND...]   its commands (none: no status page)
 #   terminal-hub --check       check the setup: tools, config, every place, services
 #   terminal-hub               pick a session with fzf and attach (in an ordinary terminal)
 #
 # When a session closes, the attach tells the page why, with a private OSC 7766 sequence that
 # other terminals ignore: "detached", "ended", "refused" (tmux wouldn't attach; its error is on the
 # screen) or "lost" (the connection to the place dropped).
-# The page's commands (--rename, --name, --kill, the category ones) answer the same way: "ok[;MESSAGE]"
+# The page's commands (--rename, --kill, --set-status, the category ones) answer the same way: "ok[;MESSAGE]"
 # or "failed;MESSAGE".
 #
 # install.sh copies this to ~/.local/bin; edit the copy in the repo.
@@ -87,6 +90,16 @@ fi
 # "p:KEY" a place), also a data file: GROUP, then KEY:NAME..., tab-separated, one group per line.
 ORDER=${CONFIG%/*}/order
 ORDER_RE=$'^[cp]:[A-Za-z0-9_-]{1,32}\t'
+# The status page's commands, set on the page: another data file, one command per line. They run in
+# tmux session $STATUS on the first place, which the list leaves out.
+STATUS_FILE=${CONFIG%/*}/status STATUS=hub-status STATUS_MAX=8
+STATUS_CMDS=()
+status_ok() { [[ -n $1 && ${#1} -le 200 && $1 != *[[:cntrl:]]* ]]; }
+if [[ -f $STATUS_FILE ]]; then
+  while IFS= read -r c || [[ -n $c ]]; do
+    status_ok "$c" && ((${#STATUS_CMDS[@]} < STATUS_MAX)) && STATUS_CMDS+=("$c")
+  done <"$STATUS_FILE"
+fi
 
 # Listing reuses one ssh connection per place for a minute, so the page can refresh often.
 LIST_SSH=(-o BatchMode=yes -o ConnectTimeout=5 -o ControlMaster=auto -o "ControlPath=$RUN/ssh-%C"
@@ -121,7 +134,7 @@ list_all() {
   ((${#want[@]})) || want=("${!KEY[@]}")
   TMPD=$(mktemp -d)
   for i in "${want[@]}"; do
-    { list "$i" >"$TMPD/$i"; echo $? >"$TMPD/$i.rc"; } &
+    { list "$i" | grep -v "^$STATUS"$'\t' >"$TMPD/$i"; echo "${PIPESTATUS[0]}" >"$TMPD/$i.rc"; } &
   done
   wait
 }
@@ -173,7 +186,7 @@ order_follow() {
   return 0
 }
 
-# The page's list: the categories, then each place (all, or the indexes given) and its sessions.
+# The page's list: the categories, the status page's commands, then each place (all, or the indexes given) and its sessions.
 # With LIST=0 (--config), places come without sessions and with the state "pending".
 cmd_list() {
   local i c st name win att prefix path cat state at cwd was agent id CAT line want=("$@")
@@ -189,6 +202,7 @@ cmd_list() {
   if [[ -f $ORDER ]]; then
     while IFS= read -r line; do [[ $line =~ $ORDER_RE ]] && printf 'order\t%s\n' "$line"; done <"$ORDER"
   fi
+  for c in "${STATUS_CMDS[@]}"; do printf 'status\t%s\n' "$c"; done
   for i in "${want[@]}"; do
     st=pending
     ((LIST)) && case $(<"$TMPD/$i.rc") in 0) st=ok ;; 2) st=locked ;; *) st=unreachable ;; esac
@@ -228,10 +242,40 @@ attach_cmd() {
     " else $osc refused; fi; sleep 0.5"
 }
 
-# attach I NAME [existing] [COMMAND]: attach this terminal to session NAME in place I.
+# What each part of the status page runs: its command (base64) in a login shell, for its PATH, then
+# again whenever you press Enter. Ctrl+C stops the command, not this; losing the terminal ends both.
+# shellcheck disable=SC2016  # expanded where it runs
+STATUS_RUN='c=$(printf %s "$1" | base64 -d); trap : INT
+while :; do
+  "${SHELL:-sh}" -lc "$c"
+  printf "\n\033[2m%s ended. Enter runs it again.\033[0m " "$c"
+  read -r _ || exit
+  printf "\033[H\033[2J"
+done'
+
+# Shell code, as attach_cmd's (no single quotes), that shows the status page: joins its session, or
+# starts it. Nothing may be left running once nobody looks: tmux ends the session, and with it the
+# commands, when its last terminal goes, however that goes (destroy-unattached). So it's never
+# started detached, and that's set before anything else.
+status_cmd() {
+  local osc='printf "\033]7766;%s\007"' t="\"=$STATUS:\"" new='' c run
+  for c in "${STATUS_CMDS[@]}"; do
+    run="-c \"\$HOME\" sh -c \"\$r\" sh $(printf %s "$c" | base64 -w0)"
+    if [[ -z $new ]]; then
+      new="tmux new-session -s $STATUS $run \\; set-option -t $t destroy-unattached on \\; set-option -t $t status off"
+    else
+      new+=" \\; split-window -t $t $run \\; select-layout -t $t tiled"
+    fi
+  done
+  ((${#STATUS_CMDS[@]} > 1)) && new+=" \\; select-pane -t \"=$STATUS:.{top-left}\""
+  printf '%s' "r=\$(printf %s $(printf %s "$STATUS_RUN" | base64 -w0) | base64 -d);" \
+    " if tmux has-session -t $t 2>/dev/null; then tmux attach -t $t; else $new; fi;" \
+    " if [ \$? = 0 ]; then $osc ended; else $osc refused; fi; sleep 0.5"
+}
+
+# attach I CODE: run attach_cmd's or status_cmd's CODE in place I, in this terminal.
 attach() {
-  local a cmd
-  cmd=$(attach_cmd "$2" "${3:-}" "${4:-}")
+  local a cmd=$2
   read -ra a <<<"${ARGS[$1]}"
   case ${KIND[$1]} in
     local) exec sh -c "$cmd" ;;
@@ -268,7 +312,7 @@ go() {
   [[ $NAME =~ $NAME_RE ]] || die "session name '$NAME': $NAME_RULE"
   local run=${3:-}
   [[ ${#run} -le 1000 && $run != *[[:cntrl:]]* ]] || die "the command: one line, up to 1000 characters"
-  attach "$I" "$NAME" "${2:-}" "$run"
+  attach "$I" "$(attach_cmd "$NAME" "${2:-}" "$run")"
 }
 
 # in_place I CODE: run a short command line in place I, without a terminal. CODE goes through
@@ -427,6 +471,31 @@ order_rename() {
   mv "$tmp" "$ORDER"
 }
 
+cmd_status() {
+  if ! ((${#STATUS_CMDS[@]})); then  # for a page that had it open, the same as having ended
+    echo "no status page: add one on the hub's page, or with --set-status COMMAND..."
+    printf '\e]7766;ended\a'
+    sleep 0.5
+    exit 1
+  fi
+  attach 0 "$(status_cmd)"
+}
+
+cmd_set_status() {
+  local c tmp
+  (($# <= STATUS_MAX)) || answer 1 "up to $STATUS_MAX commands"
+  for c; do status_ok "$c" || answer 1 "each command: one line, up to 200 characters"; done
+  data_lock || answer 1 "can't lock ${CONFIG%/*}"
+  if (($#)); then
+    { tmp=$(mktemp "$STATUS_FILE.XXXXXX") && printf '%s\n' "$@" >"$tmp" && mv "$tmp" "$STATUS_FILE"; } || answer 1 "can't write $STATUS_FILE"
+  else
+    rm -f "$STATUS_FILE"
+  fi
+  # If it's open somewhere, it has the old commands.
+  in_place 0 "tmux kill-session -t \"=$STATUS\" 2>/dev/null"
+  answer 0
+}
+
 cmd_kill() {
   local out
   session "${1:-}"
@@ -568,10 +637,12 @@ case ${1:-} in
   --rename) cmd_rename "${2:-}" "${3:-}" ;;
   --name) cmd_name "${2:-}" ;;
   --kill) cmd_kill "${2:-}" ;;
+  --status) cmd_status ;;
+  --set-status) cmd_set_status "${@:2}" ;;
   --receive) cmd_receive "${2:-}" "${3:-}" ;;
   --capture) cmd_capture "${2:-}" ;;
   --check) cmd_check ;;
-  -h | --help) sed -n '2,34p' "$0" | sed 's/^# \{0,1\}//' ;;
+  -h | --help) sed -n '2,37p' "$0" | sed 's/^# \{0,1\}//' ;;
   '') cmd_pick ;;
   -*) die "unknown option $1 (see terminal-hub --help)" ;;
   *) go "$1" '' "${2:-}" ;;

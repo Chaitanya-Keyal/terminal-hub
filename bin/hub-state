@@ -55,14 +55,15 @@ stopping() {
 
 # save_list: the sessions now, for this boot, replacing the saved list in one step. One line per
 # session: name, folder, category ("-" moved out of any, "." never moved: its folder decides),
-# resume, and "keep" if you named it by hand (tab-separated, never run as code).
+# resume, and "keep" if you named it by hand (tab-separated, never run as code). Not the hub's
+# status page (hub-status): opening it starts it.
 save_list() {
   local fmt=$'#{session_name}\t#{pane_current_path}\t=#{@hub-category}\t=#{@hub-resume}\t=#{@hub-keep-name}' name dir cat res keep tmp
   tmp=$(mktemp "$SAVED.XXXXXX") || return 1
   {
     printf 'boot\t%s\n' "$boot"
     tmux list-sessions -F "$fmt" 2>/dev/null | while IFS=$'\t' read -r name dir cat res keep; do
-      [[ $name =~ $NAME_RE ]] || continue
+      [[ $name =~ $NAME_RE && $name != hub-status ]] || continue
       [[ $dir == /* && $dir != *[[:cntrl:]]* ]] || dir=''
       cat=${cat#=} res=${res#=}
       [[ $cat =~ $NAME_RE || $cat == - ]] || cat=''

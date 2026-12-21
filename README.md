@@ -25,6 +25,7 @@ scripts and a small Python server around [ttyd](https://github.com/tsl0922/ttyd)
   keyboard lacks. It installs as an app.
 - **Agent status:** blue while an agent works, yellow when it needs you, green when it's done,
   with notifications if you want them.
+- **A status page:** the commands you keep an eye on, side by side, running only while you look.
 - **Files into a session:** send a photo from your phone, or drop or paste one on a desktop; its
   path is typed into the session.
 - **Restarts don't lose sessions:** they come back in their folders, with the agent's resume

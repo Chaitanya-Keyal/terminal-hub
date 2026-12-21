@@ -18,7 +18,7 @@ body {
   overflow: hidden; overscroll-behavior: none; -webkit-tap-highlight-color: transparent;
   font: 13px/1.4 var(--sans); -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale;
 }
-button, input { font: inherit; color: inherit; }
+button, input, textarea { font: inherit; color: inherit; }
 button { background: none; border: 0; padding: 0; cursor: pointer; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; border-radius: var(--radius); }
 .icon { width: 16px; height: 16px; flex: none; stroke-width: 1.75; }
@@ -51,6 +51,7 @@ kbd .icon { width: 12px; height: 12px; }
   border-radius: var(--radius); color: var(--muted);
 }
 .icon-btn:hover { background: var(--raise-2); color: var(--text); }
+.icon-btn[hidden] { display: none; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px;
   height: 30px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--line-2);
@@ -130,6 +131,7 @@ kbd .icon { width: 12px; height: 12px; }
 .row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13.5px; }
 .row-meta { color: var(--faint); font-size: 12px; white-space: nowrap; }
 .row.off .row-main { opacity: .5; }
+.status-row { margin-bottom: 8px; }
 .row-split, .row-more { position: absolute; right: 2px; opacity: 0; }
 .row-split { right: 30px; }
 .row:hover :is(.row-split, .row-more), :is(.row-split, .row-more):focus-visible { opacity: 1; }
@@ -402,6 +404,8 @@ kbd .icon { width: 12px; height: 12px; }
 .menu-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding: 4px; }
 .menu-form > .create-error:empty { display: none; }  /* or its gap would show */
 .menu-form .menu-actions { padding: 2px 0 0; }
+.menu-form .menu-area { width: 100%; height: auto; padding: 7px 10px; resize: vertical; font: 12.5px/1.5 var(--mono); }
+.menu-hint { color: var(--muted); font-size: 12px; line-height: 1.4; }
 /* The icon picker: a scrolling grid of the place and category icons. */
 .icon-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(28px, 1fr)); gap: 2px;
@@ -425,6 +429,7 @@ kbd .icon { width: 12px; height: 12px; }
 .menu-sheet .menu-text { font-size: 15px; }
 .menu-sheet .btn { height: 44px; padding: 0 18px; border-radius: 10px; font-size: 15px; }
 .menu-sheet .create-input { height: 44px; font-size: 16px; border-radius: 10px; }
+.menu-sheet .menu-area { height: auto; font-size: 16px; }
 .menu-sheet .icon-grid { grid-template-columns: repeat(auto-fill, minmax(42px, 1fr)); max-height: 200px; gap: 4px; }
 .menu-sheet .icon-pick { height: 42px; border-radius: 10px; }
 .menu-sheet .icon-pick .icon { width: 20px; height: 20px; }

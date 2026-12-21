@@ -53,6 +53,12 @@ monitor, moon, mountain, music, package, palette, puzzle, rocket, router, server
 smartphone, sparkles, star, sun, target, terminal, user, users, wallet, wrench, zap. More can be
 added to `tools/vendor.sh`.
 
+## Status page
+
+Its commands are set on the page ([using.md](using.md#status-page)) and live in
+`~/.config/terminal-hub/status`, one per line. `terminal-hub --set-status 'htop' 'df -h'` sets them
+too, and without any, removes the page.
+
 ## App settings
 
 | Setting | What |

@@ -7,7 +7,8 @@
 // Needs ttyd, tmux and python3. PLAYWRIGHT (a path to playwright's index.mjs) and CHROMIUM (a
 // browser executable) override the defaults.
 import http from 'node:http';
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { startHub, launch, until, sleep } from './harness.mjs';
@@ -235,6 +236,47 @@ stty -echo -icanon; exec cat -v\n`);
   check('a click beside a link goes to the program', await until(() => screen('server', 'links').includes('^[[<0;41;1M')), screen('server', 'links'));
   await lctx.close();
   tmux('server', 'kill-session', '-t', 'links');
+
+  // The status page: commands set on the page, in one tmux session that lasts while a page shows it.
+  const alive = text => { try { return execFileSync('pgrep', ['-f', '-x', text], { encoding: 'utf8' }).trim(); } catch { return ''; } };
+  const statusPanes = () => tmux('laptop', 'list-panes', '-t', '=hub-status:', '-F', '#{pane_index}').split('\n').filter(Boolean).length;
+  const ran = join(hub.home, 'ran');
+  const runs = () => { try { return readFileSync(ran, 'utf8').length; } catch { return 0; } };
+  const s1 = await context({ viewport: { width: 1280, height: 800 } }), s2 = await context({ viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true });
+  const sp = await s1.newPage();
+  await sp.goto(BASE);
+  await sp.locator('#sidebar .side-foot [aria-label="Add a status page"]').click();
+  await sp.locator('.menu .menu-area').fill(`sleep 7301\n\nprintf x >>${ran}; echo "it's $((40 + 2))"`);
+  await sp.locator('.menu .btn.primary').click();
+  check('status page: its commands run side by side', await until(() => statusPanes() === 2 && alive('sleep 7301') && screen('laptop', 'hub-status:.{bottom-right}').includes("it's 42")), screen('laptop', '=hub-status:'));
+  check('... in a page of its own, not a session in the list', await until(() => row(sp, 'Status').evaluate(el => el.classList.contains('focused'))) && !(await names(sp)).includes('hub-status') && sp.url().endsWith('?arg=:Status'), `${await names(sp)} ${sp.url()}`);
+  check('... and the button to add one is gone', !(await sp.locator('[aria-label="Add a status page"]').isVisible()));
+  check('one that ended waits', await until(() => screen('laptop', 'hub-status:.{bottom-right}').includes('ended. Enter runs it again.')) && runs() === 1, String(runs()));
+  tmux('laptop', 'send-keys', '-t', 'hub-status:.{bottom-right}', 'Enter');
+  check('... and Enter runs it again', await until(() => runs() === 2), String(runs()));
+  const ph = await s2.newPage();
+  await ph.goto(BASE);
+  await row(ph, 'Status', '#home').locator('.row-main').tap();
+  check('another device shows the same one', await until(() => clients('laptop').filter(s => s === 'hub-status').length === 2) && statusPanes() === 2 && alive('sleep 7301').split('\n').length === 1, clients('laptop').join());
+  await s2.close();
+  await sp.reload();
+  check('a reload brings it back', await until(() => clients('laptop').filter(s => s === 'hub-status').length === 1 && !!alive('sleep 7301')), clients('laptop').join());
+  await sp.goto('about:blank');
+  check('no page open: its session and commands are gone', await until(() => !sessions('laptop').includes('hub-status') && !alive('sleep 7301')), `${sessions('laptop')} ${alive('sleep 7301')}`);
+  await sp.goto(BASE);
+  await until(() => statusPanes() === 2);
+  await sp.locator('#sidebar .status-row').hover();
+  await sp.locator('#sidebar .status-row .row-more').click();
+  await sp.locator('.menu .menu-area').fill('sleep 7302');
+  await sp.locator('.menu .btn.primary').click();
+  check('changing the commands replaces what runs', await until(() => statusPanes() === 1 && !!alive('sleep 7302') && !alive('sleep 7301')), `${statusPanes()}`);
+  await sp.locator('#sidebar .status-row').hover();
+  await sp.locator('#sidebar .status-row .row-more').click();
+  await sp.locator('.menu .menu-area').fill('');
+  await sp.locator('.menu .btn.primary').click();
+  check('with no commands it goes, and nothing is left', await until(async () => !(await sp.locator('.status-row').count()) && !(await sp.locator('#panes .pane').count())
+    && !sessions('laptop').includes('hub-status') && !alive('sleep 7302') && !existsSync(join(hub.home, '.config/terminal-hub/status'))), sessions('laptop').join());
+  await s1.close();
   check('the previous session stays connected in the background', clients('laptop').includes('alpha'));
   await row(page, 'alpha').locator('.row-main').click();
   check('switching back reuses the connection', await until(() => row(page, 'alpha').evaluate(el => el.classList.contains('focused'))) && clients('laptop').filter(s => s === 'alpha').length === 1);

@@ -116,6 +116,20 @@ tab or window: a browser can't run a page that's closed, so a phone gets them wh
 open or just in the background. On an iPhone, add the hub to the home screen first (Safari offers
 notifications only to installed apps).
 
+## Status page
+
+For the commands you like to keep an eye on (a dashboard, `htop`, `df -h`), in one terminal that's
+always a click away. The chart button at the bottom of the sidebar (on a phone: **Settings**,
+**Status page**) asks for them, one per line, up to 8. **Status** then sits at the top of the list,
+and the pencil on it changes the commands; clear them all to remove it.
+
+They run side by side on the first place, each in your login shell (so with its `PATH`, but not
+its aliases), and only while they're on a page: every device shows the same ones, and when the last
+page showing them closes, they stop and nothing is left behind. (Like other sessions, the page
+stays connected for a while after you switch to another.) A command that ends leaves its output:
+click it and press Enter to run it again. `terminal-hub --status` opens the same page in any
+terminal.
+
 ## Links to sessions
 
 `/?arg=KEY:NAME` opens session NAME on place KEY, creating it if it doesn't exist. `/?arg=NAME`

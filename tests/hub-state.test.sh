@@ -154,6 +154,10 @@ saved="$dir/state/terminal-hub/sessions"
 ev UserPromptSubmit
 if [[ $(opt @hub-resume) == 'claude s' ]]; then pass "a prompt records the conversation to resume"; else fail "no conversation recorded: '$(opt @hub-resume)'"; fi
 if grep -qx $'session\tt\t[^\t]*\t.\tclaude s' "$saved"; then pass "a new conversation is saved at once"; else fail "not saved: $(cat "$saved")"; fi
+tmux new-session -d -s hub-status
+bin/hub-state save
+if grep -q hub-status "$saved"; then fail "the status page is saved: $(cat "$saved")"; else pass "the hub's status page isn't saved: opening it starts it"; fi
+tmux kill-session -t =hub-status
 ev SessionEnd
 if [[ -z $(opt @hub-resume) ]]; then pass "the conversation ends: nothing to resume"; else fail "still resumes $(opt @hub-resume)"; fi
 

@@ -14,6 +14,9 @@ const KEEP_HIDDEN = { wide: 4, narrow: 1 };  // hidden terminals that stay conne
 const NAME_RE = /^[A-Za-z0-9_][A-Za-z0-9_-]{0,31}$/;  // as terminal-hub's: no leading - (a tmux option)
 const APP = document.title;
 const STATUS = { working: 'Working', waiting: 'Needs you', done: 'Done' };
+// The status page's target. It isn't a session of the list (no place): terminal-hub --status shows
+// its commands, set by statusForm, and they stop once no page has it open.
+const STATUS_PAGE = ':Status';
 
 /** @typedef {{name: string, windows: number, attached: number, status: '' | 'working' | 'waiting' | 'done', statusAt: number, prefix?: string, category?: string, path?: string, cwd?: string, was?: string[], agent?: string, id?: string, starting?: boolean}} Session */
 /** @typedef {{key: string, label: string, colour: string, icon?: string, state: 'ok' | 'locked' | 'unreachable' | 'pending', sessions: Session[]}} Place */
@@ -33,6 +36,8 @@ const S = {
   categories: /** @type {Category[]} */ ([]),
   /** @type {Record<string, string[]>} each group's session order ("KEY:NAME"s), as you dragged it */
   orders: {},
+  /** @type {string[]} the status page's commands (none: there's no such page) */
+  status: [],
   /** @type {Set<string>} collapsed groups: "c:KEY" (a category) or "p:KEY" (a place) */
   collapsed: new Set(store.get('collapsed', [])),
   /** @type {string[]} targets ("KEY:NAME") in the panes, on wide screens */
@@ -74,16 +79,16 @@ const keyOf = t => t.slice(0, t.indexOf(':'));
 const nameOf = t => t.slice(t.indexOf(':') + 1);
 const placeOf = t => S.places?.find(p => p.key === keyOf(t));
 const sessionOf = t => placeOf(t)?.sessions.find(s => s.name === nameOf(t));
-const exists = t => !!sessionOf(t);
+const exists = t => (t === STATUS_PAGE ? S.status.length > 0 : !!sessionOf(t));
 // The hub only attaches to names it can pass safely through every shell on the way; tmux allows
 // others (spaces, say), and those sessions are listed but not opened.
 const openable = t => NAME_RE.test(nameOf(t));
 const visible = () => (wide() ? S.panes : S.current ? [S.current] : []);
 const focused = () => (wide() ? S.panes[S.focus] ?? null : S.current);
 const focusedView = () => { const f = focused(); return f ? views.get(f) : undefined; };
-const allTargets = () => groups().flatMap(g => g.items.map(({ p, s }) => `${p.key}:${s.name}`)).filter(openable);
+const allTargets = () => [STATUS_PAGE, ...groups().flatMap(g => g.items.map(({ p, s }) => `${p.key}:${s.name}`))].filter(t => exists(t) && openable(t));
 const lastTarget = () => S.recent.find(t => t !== focused() && exists(t));
-const colourOf = t => placeOf(t)?.colour ?? 'var(--muted)';
+const colourOf = t => placeOf(t)?.colour ?? (t === STATUS_PAGE ? 'var(--accent)' : 'var(--muted)');
 const labelOf = t => placeOf(t)?.label ?? keyOf(t);
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -117,6 +122,7 @@ const ui = {
   toast: h('div', { id: 'toast', role: 'status' }),
   sideList: h('div', { class: 'list', role: 'list' }), homeList: h('div', { class: 'list', role: 'list' }),
   cont: h('div', { class: 'cont-slot' }),
+  addStatus: iconBtn('chart-line', 'Add a status page', e => statusForm(e.currentTarget)),
 };
 ui.main = h('main', { id: 'main' }, ui.top, ui.home, ui.empty, ui.panes, ui.compose, ui.keys);
 document.body.append(h('div', { id: 'app' }, ui.side, ui.rail, ui.main, ui.park), ui.toast);
@@ -144,6 +150,7 @@ ui.side.append(
     iconBtn('a-arrow-down', 'Smaller text', () => setFont(S.fontSize - 1)),
     iconBtn('a-arrow-up', 'Larger text', () => setFont(S.fontSize + 1)),
     h('span', { class: 'grow' }),
+    ui.addStatus,
     ui.bell,
     iconBtn('keyboard', 'Keyboard shortcuts', toggleHelp, 'help-toggle')),
 );
@@ -229,6 +236,7 @@ function placeItems() {
   if (!S.places.length) return [h('div', { class: 'note' }, 'No places in the config.')];
   const q = S.filter.trim().toLowerCase();
   const out = [];
+  if (S.status.length && 'status'.includes(q)) out.push(statusRow());
   for (const g of groups()) {
     const hit = !q || g.label.toLowerCase().includes(q) || g.key.toLowerCase().includes(q);
     const items = hit ? g.items : g.items.filter(({ s }) => s.name.toLowerCase().includes(q));
@@ -316,6 +324,8 @@ function mark(name) {
   if (!name) return null;
   return hasIcon(name) ? icon(name) : h('span', { class: 'emoji', 'aria-hidden': 'true' }, name);
 }
+// A target's mark: its place's.
+const markOf = t => (t === STATUS_PAGE ? h('span', { class: 'pmark', style: `--c:${colourOf(t)}` }, icon('chart-line')) : placeMark(placeOf(t)));
 // A place's mark: its icon in its colour, else a dot.
 function placeMark(p) {
   return h('span', { class: 'pmark', style: p ? `--c:${p.colour}` : null }, (p && mark(p.icon)) ?? h('span', { class: 'dot' }));
@@ -356,6 +366,21 @@ function sessionRow(p, s, showPlace) {
   main,
   wide() && ok && iconBtn('columns-2', 'Open beside', () => openBeside(t), 'row-split'),
   !s.starting && iconBtn('ellipsis', `More for ${s.name}`, e => sessionMenu(t, e.currentTarget), 'row-more'));
+}
+
+// The status page's row, above the groups.
+function statusRow() {
+  const t = STATUS_PAGE;
+  return h('div', {
+    class: `row status-row${visible().includes(t) ? ' open' : ''}${t === focused() ? ' focused' : ''}`, role: 'listitem',
+    style: `--c:${colourOf(t)}`,
+  },
+  h('button', {
+    type: 'button', class: 'row-main', 'data-k': t, title: S.status.join('\n'),
+    onclick: e => (wide() && (e.shiftKey || e.metaKey || e.ctrlKey) ? openBeside(t) : openSession(t)),
+  }, markOf(t), h('span', { class: 'row-name' }, nameOf(t))),
+  wide() && iconBtn('columns-2', 'Open beside', () => openBeside(t), 'row-split'),
+  iconBtn('pencil', 'Edit the status page', e => statusForm(e.currentTarget), 'row-more'));
 }
 
 // The first of BASE, BASE-2, BASE-3... that place P doesn't have yet.
@@ -434,6 +459,7 @@ function continueCard(t) {
 function renderLists() {
   if (drag) { drag.stale = true; return; }
   const list = wide() ? ui.sideList : ui.homeList;
+  ui.addStatus.hidden = !S.places || S.status.length > 0;  // its row has the button then
   const active = /** @type {HTMLInputElement | null} */ (document.activeElement);
   const keep = active && list.contains(active) ? { el: active, k: active.dataset.k, from: active.selectionStart, to: active.selectionEnd } : null;
   list.replaceChildren(...placeItems());
@@ -714,7 +740,8 @@ function viewFor(t) {
     runs.delete(t);
     starts.delete(t);
     const where = start ? [...(start.dir ? ['--in', start.dir] : []), '--into', start.category] : [];
-    v = new TermView(S.trusted.has(t) ? [...where, t, ...(run ? [run] : [])] : ['--existing', t], {
+    const again = t === STATUS_PAGE ? ['--status'] : ['--existing', t];
+    v = new TermView(t !== STATUS_PAGE && S.trusted.has(t) ? [...where, t, ...(run ? [run] : [])] : again, {
       fontSize: S.fontSize, renderer: store.get('renderer', 'webgl'),
       ctrl: () => S.ctrl, ctrlUsed: () => { S.ctrl = false; bar.setCtrl(false); },
       copied: () => toast('Copied'),
@@ -729,10 +756,10 @@ function viewFor(t) {
         load(keyOf(t));
       },
       attached: view => load(keyOf(view.target)),
-      files: (view, files) => sendFiles(view.target, files),
+      files: t === STATUS_PAGE ? undefined : (view, files) => sendFiles(view.target, files),
       actions: view => view.status === 'detached' || view.status === 'refused'
         ? [[view.status === 'detached' ? 'Reattach' : 'Try again', () => view.connect(), true], ['Close', () => closeTarget(view.target)]] : null,
-    }, ['--existing', t]);
+    }, again);
     v.target = t;
     views.set(t, v);
   }
@@ -767,7 +794,7 @@ function renderPanes() {
     const s = slot(i);
     s.el.style.setProperty('--c', colourOf(t));
     s.el.classList.toggle('focused', !wide() || i === S.focus);
-    if (s.target !== t || !s.mk.firstChild) s.mk.replaceChildren(placeMark(placeOf(t)));
+    if (s.target !== t || !s.mk.firstChild) s.mk.replaceChildren(markOf(t));
     s.target = t;
     s.name.textContent = nameOf(t);
     s.place.textContent = labelOf(t);
@@ -793,11 +820,12 @@ function renderTop() {
   ui.top.style.setProperty('--c', colourOf(t));
   ui.top.replaceChildren(
     iconBtn('chevron-left', 'All sessions', goHome, 'back'),
-    h('div', { class: 'top-title' }, placeMark(placeOf(t)), h('b', {}, nameOf(t)), h('small', {}, labelOf(t))),
+    h('div', { class: 'top-title' }, markOf(t), h('b', {}, nameOf(t)), h('small', {}, labelOf(t))),
     ...(lt ? [h('button', { type: 'button', class: 'last-btn', title: `Switch to ${nameOf(lt)}`, onclick: last },
       icon('arrow-left-right'), h('span', {}, nameOf(lt)))] : []),
     iconBtn('text-select', 'Select text', () => selectText(t), 'select'),
-    iconBtn('ellipsis', `More for ${nameOf(t)}`, e => sessionMenu(t, e.currentTarget), 'more'));
+    t === STATUS_PAGE ? iconBtn('pencil', 'Edit the status page', e => statusForm(e.currentTarget), 'more')
+      : iconBtn('ellipsis', `More for ${nameOf(t)}`, e => sessionMenu(t, e.currentTarget), 'more'));
 }
 
 function renderEmpty() {
@@ -870,6 +898,7 @@ function applyList(text) {
   lastList = text;
   S.categories = list.categories ?? [];
   S.orders = list.orders ?? {};
+  S.status = list.status ?? [];
   followRenames(list.places);
   S.places = withStarting(list.places);
   notifyChanges();
@@ -973,7 +1002,7 @@ function withStarting(places) {
 function firstList() {
   S.ready = true;
   for (const t of S.trusted) markStarting(t);  // a link that creates a session
-  const keep = t => S.trusted.has(t) || exists(t) || placeOf(t)?.state !== 'ok';
+  const keep = t => S.trusted.has(t) || exists(t) || (t !== STATUS_PAGE && placeOf(t)?.state !== 'ok');
   S.panes = S.panes.filter(keep);
   S.focus = Math.max(0, Math.min(S.focus, S.panes.length - 1));
   if (S.current && !keep(S.current)) {
@@ -983,6 +1012,7 @@ function firstList() {
   if (pendingArg) {
     const a = pendingArg;
     pendingArg = null;
+    if (a === STATUS_PAGE) return exists(a) ? openSession(a) : undefined;
     const p = a.includes(':') ? S.places?.find(x => x.key === keyOf(a)) : S.places?.[0];
     const name = a.includes(':') ? nameOf(a) : a;
     if (p) openSession(`${p.key}:${name === 'new' ? suggest(p) : name}`);
@@ -1069,7 +1099,10 @@ function openSettings() {
           iconBtn('a-arrow-up', 'Larger text', () => step(1)))),
       h('div', { class: 'setting' },
         h('span', {}, 'Notifications', h('small', {}, 'When a session needs you or finishes, while the hub is open')),
-        toggle)));
+        toggle),
+      h('div', { class: 'setting' },
+        h('span', {}, 'Status page', h('small', {}, 'Commands to keep an eye on, in one terminal')),
+        h('button', { type: 'button', class: 'btn', onclick: e => { closeSheet(); statusForm(e.currentTarget); } }, S.status.length ? 'Edit' : 'Add'))));
   sheet = wrap;
   document.body.append(wrap);
 }
@@ -1091,7 +1124,7 @@ function openMenu(at, label, build) {
     item: (ic, text, onclick, cls = '') => h('button', { type: 'button', class: `menu-item ${cls}`, role: 'menuitem', onclick },
       typeof ic === 'string' ? icon(ic) : ic, h('span', {}, text)),
     error: () => h('div', { class: 'create-error', role: 'alert' }),
-    focus: () => requestAnimationFrame(() => /** @type {HTMLElement | null} */ (body.querySelector('input, button'))?.focus()),
+    focus: () => requestAnimationFrame(() => /** @type {HTMLElement | null} */ (body.querySelector('input, textarea, button'))?.focus()),
     // A question with Cancel and a red LABEL button; run() does it and returns what went wrong, or ''.
     confirm: (title, question, label, run) => {
       const err = kit.error();
@@ -1272,6 +1305,37 @@ function categoryMenu(c, at) {
       return '';
     });
     kit.fill(title, kit.item('pencil', 'Rename, or change its icon', edit), kit.item('trash-2', 'Delete category', confirmDelete, 'danger'));
+  });
+}
+
+/** The status page's commands: set them (none removes the page), then show it. @param {Element} at */
+function statusForm(at) {
+  openMenu(at, 'Status page', kit => {
+    const err = kit.error();
+    const area = h('textarea', {
+      class: 'create-input menu-area', value: S.status.join('\n'), rows: 4, placeholder: 'htop\ndf -h', wrap: 'off',
+      autocapitalize: 'off', spellcheck: false, 'aria-label': 'Commands, one per line', oninput: () => { err.textContent = ''; },
+    });
+    const save = h('button', { type: 'submit', class: 'btn primary' }, 'Save');
+    kit.fill(h('form', {
+      class: 'menu-form',
+      onsubmit: async e => {
+        e.preventDefault();
+        const commands = area.value.split('\n').map(x => x.trim()).filter(Boolean);
+        save.disabled = true;
+        const r = await runHub(['--set-status', ...commands]);
+        save.disabled = false;
+        if (!r.ok) { err.textContent = r.message || "Couldn't save it."; return; }
+        closeMenu();
+        S.status = commands;
+        views.get(STATUS_PAGE)?.dispose();  // the hub ended the one with the old commands
+        views.delete(STATUS_PAGE);
+        if (commands.length) openSession(STATUS_PAGE); else closeTarget(STATUS_PAGE);
+        load(true);
+      },
+    }, h('b', {}, 'Status page'), area,
+    h('div', { class: 'menu-hint' }, `One command per line, on ${S.places?.[0]?.label ?? 'the first place'}. They run only while the page is open. Clear them all to remove it.`),
+    h('div', { class: 'menu-actions' }, h('button', { type: 'button', class: 'btn', onclick: closeMenu }, 'Cancel'), save), err));
   });
 }
 
