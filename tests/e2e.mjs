@@ -186,6 +186,55 @@ try {
   check('switch to another place', await until(() => clients('server').includes('gamma')), clients('server').join());
   check("right-click goes to tmux when it uses the mouse (tmux's menu)", await until(() => menuBlocked(page)));
   check("... and shift+right-click to the browser's menu", !(await menuBlocked(page, true)));
+
+  // Links: one click opens one, and a program that uses the mouse doesn't get the click. A program's
+  // own links need a line of the hub's tmux settings (only that one: the hooks have no hub-state here).
+  const lctx = await context({ viewport: { width: 1280, height: 800 } });
+  await lctx.addInitScript(() => {
+    const opened = /** @type {any} */ (window).__opened = [];
+    window.open = url => { opened.push(String(url)); return null; };
+  });
+  const settings = readFileSync(join(hub.home, '.local/share/terminal-hub/tmux.conf'), 'utf8').split('\n');
+  writeFileSync(join(hub.home, 'links.conf'), settings.filter(l => l.includes('hyperlinks')).join('\n') + '\n');
+  tmux('server', 'source-file', join(hub.home, 'links.conf'));
+  // What the mouse sends the program shows on its screen (cat -v), under the links.
+  writeFileSync(join(hub.home, 'links.sh'), `printf '\\033[?1002h\\033[?1006h'; clear
+printf 'see https://example.com/plain here\\n'
+printf 'read \\033]8;id=1;https://example.com/named\\033\\\\the docs\\033]8;;\\033\\\\ now\\n'
+stty -echo -icanon; exec cat -v\n`);
+  tmux('server', 'new-session', '-d', '-s', 'links', `bash ${join(hub.home, 'links.sh')}`);
+  const lpage = await lctx.newPage();
+  await lpage.goto(`${BASE}/?arg=server:links`);
+  const opened = () => lpage.evaluate(() => /** @type {any} */ (window).__opened.join());
+  const mouseSent = () => /\^\[\[<0;/.test(screen('server', 'links'));
+  await until(() => lpage.locator('.pane.focused .xterm-rows').innerText().then(t => t.includes('the docs')));
+  // The middle of the cell at COL, ROW of the terminal.
+  const at = async (col, row) => {
+    const box = /** @type {any} */ (await lpage.locator('.pane.focused .xterm-screen').boundingBox());
+    const [cols, rows] = tmux('server', 'list-clients', '-t', 'links', '-F', '#{client_width} #{client_height}').split(' ').map(Number);
+    return /** @type {[number, number]} */ ([box.x + (col + .5) * box.width / cols, box.y + (row + .5) * box.height / rows]);
+  };
+  await lpage.mouse.click(...await at(10, 0));
+  check('one click opens an address in the text', await until(async () => (await opened()) === 'https://example.com/plain'), await opened());
+  await lpage.mouse.move(...await at(7, 1));
+  check("pointing at a program's own link shows its address", await until(() => lpage.locator('.pane.focused .term-screen').getAttribute('title').then(t => t === 'https://example.com/named')));
+  await lpage.mouse.click(...await at(7, 1));
+  check('... and one click opens it', await until(async () => (await opened()).endsWith(',https://example.com/named')), await opened());
+  await lpage.keyboard.down('Control');
+  await lpage.mouse.click(...await at(7, 1));
+  await lpage.keyboard.up('Control');
+  check('ctrl+click opens it once too', await until(async () => (await opened()).split(',').length === 3), await opened());
+  check("the program doesn't get those clicks", !mouseSent(), screen('server', 'links'));
+  await lpage.mouse.move(...await at(10, 0));
+  await lpage.mouse.down();
+  await lpage.mouse.move(...await at(20, 0), { steps: 4 });
+  await lpage.mouse.up();
+  check('a drag that starts on a link goes to the program', await until(() => /\^\[\[<0;11;1M.*\^\[\[<32;.*\^\[\[<0;21;1m/.test(screen('server', 'links'))), screen('server', 'links'));
+  check('... and opens nothing', (await opened()).split(',').length === 3, await opened());
+  await lpage.mouse.click(...await at(40, 0));
+  check('a click beside a link goes to the program', await until(() => screen('server', 'links').includes('^[[<0;41;1M')), screen('server', 'links'));
+  await lctx.close();
+  tmux('server', 'kill-session', '-t', 'links');
   check('the previous session stays connected in the background', clients('laptop').includes('alpha'));
   await row(page, 'alpha').locator('.row-main').click();
   check('switching back reuses the connection', await until(() => row(page, 'alpha').evaluate(el => el.classList.contains('focused'))) && clients('laptop').filter(s => s === 'alpha').length === 1);

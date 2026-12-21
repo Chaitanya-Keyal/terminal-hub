@@ -89,6 +89,7 @@ export class TermView {
     this.connecting = false;  // waiting for the auth token, before the socket exists
     this.fitFrame = 0;
     this.lastUsed = 0;  // for the page's keep-the-recent-ones-connected rule
+    this.link = '';     // the address of the link under the pointer (see linkClicks)
     this.written = 0;
     this.pending = 0;
     /** @type {WebSocket | null} */ this.ws = null;
@@ -97,7 +98,11 @@ export class TermView {
     this.overlay = Object.assign(document.createElement('div'), { className: 'term-overlay' });
     this.el.append(this.screen, this.overlay);
 
+    // Links: addresses in the text, and a program's own (OSC 8: Claude Code's, say, where the text
+    // can be anything, so the address shows as a tooltip). linkClicks opens them.
+    const activate = () => {}, leave = () => { this.link = this.screen.title = ''; };
     const t = (this.term = new Terminal({
+      linkHandler: { activate, leave, hover: (e, uri) => { this.link = this.screen.title = uri; } },
       fontFamily: '"FiraCode NF", ui-monospace, Menlo, Consolas, monospace',
       fontSize: hooks.fontSize, lineHeight: 1.1, theme: THEME, cursorBlink: true,
       allowProposedApi: true, macOptionIsMeta: true, macOptionClickForcesSelection: true,
@@ -107,7 +112,7 @@ export class TermView {
     t.loadAddon(this.fit);
     t.loadAddon(new Unicode11Addon());
     t.unicode.activeVersion = '11';
-    t.loadAddon(new WebLinksAddon((e, uri) => window.open(uri, '_blank', 'noopener')));
+    t.loadAddon(new WebLinksAddon(activate, { leave, hover: (e, uri) => { this.link = uri; } }));
     // Pictures (Sixel, and iTerm2's): leaf, img2sixel… Up to four panes and a phone share memory.
     t.loadAddon(new ImageAddon({ storageLimit: 32 }));
     t.onData(d => {
@@ -179,6 +184,7 @@ export class TermView {
       this.term.open(this.screen);
       shapeIndic(this.term);  // joiners need an open terminal
       this.touchScroll();
+      this.linkClicks();
       if (this.hooks.renderer !== 'dom') {
         try {
           const gl = new WebglAddon();
@@ -353,6 +359,33 @@ export class TermView {
     box.append(row);
     this.overlay.className = 'term-overlay dim';
     this.overlay.replaceChildren(box);
+  }
+
+  // One click on a link opens it, and the program doesn't get that click: Claude Code opens links
+  // itself (on Ctrl+click), so they'd open twice. If the press turns into a drag, the program gets
+  // it after all, so text can be selected from a link on. Shift (⌥ on a Mac) selects as elsewhere.
+  linkClicks() {
+    const el = this.term.element, screen = /** @type {HTMLElement | null | undefined} */ (el?.querySelector('.xterm-screen'));
+    if (!el || !screen) return;
+    // xterm.js finds the link on .xterm-screen, and passes the mouse on from .xterm around it.
+    screen.addEventListener('mousedown', e => {
+      const uri = this.link;
+      if (!uri || e.button || (MAC ? e.altKey || e.ctrlKey : e.shiftKey)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      this.term.focus();
+      const over = new AbortController(), on = { capture: true, signal: over.signal };
+      document.addEventListener('mousemove', m => {
+        if (Math.hypot(m.clientX - e.clientX, m.clientY - e.clientY) < 5) return;
+        over.abort();
+        el.dispatchEvent(new MouseEvent('mousedown', e));
+      }, on);
+      document.addEventListener('mouseup', m => {
+        if (m.button) return;
+        over.abort();
+        window.open(uri, '_blank', 'noopener');
+      }, on);
+    });
   }
 
   // Phones: with tmux's mouse mode on, xterm ignores swipes; turn them into wheel events so tmux

@@ -26,6 +26,11 @@ right-clicks (its own menu); Shift hands them to the page instead. On a Mac, use
 Shift. Recent sessions stay connected in the background, so switching is instant, and a reload
 brings your layout back.
 
+One click on a link opens it in a new tab, on a phone too: any address in the text, and links that
+a program makes (Claude Code's, for example), whose address shows when you point at them. The
+program doesn't get that click. The second kind needs tmux 3.4 with the hub's tmux settings
+([install.md](install.md#tmux-settings)).
+
 "Detached" on a terminal means you (or another tmux client) detached it: **Reattach** brings it
 back. "Couldn't attach" means tmux refused, with its reason under the title.
 
@@ -111,7 +116,7 @@ tab or window: a browser can't run a page that's closed, so a phone gets them wh
 open or just in the background. On an iPhone, add the hub to the home screen first (Safari offers
 notifications only to installed apps).
 
-## Links
+## Links to sessions
 
 `/?arg=KEY:NAME` opens session NAME on place KEY, creating it if it doesn't exist. `/?arg=NAME`
 does the same on the first place, `/?arg=new` starts a new shell there, and `/?arg=KEY:new` starts
