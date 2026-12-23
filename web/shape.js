@@ -6,7 +6,9 @@
 // renderer, the fallback, ignores joiners and draws them as before.
 /** @typedef {import('@xterm/xterm').Terminal} Terminal */
 
-const RUN = /[ऀ-෿‌‍]+/g;  // Devanagari to Sinhala, and the joiners between letters
+// Two characters or more: one alone has nothing to join, and xterm.js's WebGL renderer can't take it
+// (once it's drawn, every cell after it, down to the last row, comes out as an unknown character).
+const RUN = /[ऀ-෿‌‍]{2,}/g;  // Devanagari to Sinhala, and the joiners between letters
 
 /** @param {Terminal} term */
 export function shapeIndic(term) {

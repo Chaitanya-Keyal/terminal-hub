@@ -153,6 +153,23 @@ try {
   await glPage.locator('.pane.focused .xterm').click();
   await glPage.keyboard.type(square);
   check('... with the WebGL renderer too', await until(() => red(glPage)));
+  // One Hindi letter by itself: what's drawn after it stays as it is without the letter.
+  tmux('laptop', 'new-session', '-d', '-s', 'letter', "printf '\\033[?25lone \\u0938 letter\\nwords under it\\n'; read -r _; printf '\\033[1;5Hx'; exec sleep 600");
+  await glPage.goto(`${BASE}/?arg=laptop:letter`);
+  await until(() => clients('laptop').includes('letter'));
+  const under = async () => {  // the rows below the letter's, after drawing them all again
+    tmux('laptop', 'refresh-client', '-t', tmux('laptop', 'list-clients', '-t', 'letter', '-F', '#{client_name}'));
+    await sleep(700);
+    const box = /** @type {any} */ (await glPage.locator('.pane.focused .xterm-screen').boundingBox());
+    return (await glPage.screenshot({ clip: { x: box.x, y: box.y + 40, width: box.width, height: box.height - 80 } })).toString('base64');
+  };
+  await under();
+  const withLetter = await under();
+  tmux('laptop', 'send-keys', '-t', 'letter', 'Enter');
+  await until(() => screen('laptop', 'letter').includes('one x letter'));
+  await under();
+  check('a Hindi letter by itself leaves the text after it alone', withLetter === await under());
+  tmux('laptop', 'kill-session', '-t', 'letter');
   await glContext.close();
   // At a 125% display scale a cell is 8.8 px wide: asked its size (as leaf asks, through tmux),
   // the page answers in whole pixels rounded down, so a picture made for it fits in its cells.
